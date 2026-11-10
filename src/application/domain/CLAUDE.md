@@ -65,7 +65,7 @@ domain/
 
 ### risk/
 - 재사용되는 리스크 가드 모듈
-- `safety_guard.py`: GoldenCross 엔진의 신규 매수 사전 점검. 실효 가드는 **시장 급락**(벤치 당일 수익률 ≤ −2%, 엔진 `_benchmark_change_today`)과 **일 신규 진입 3건 상한**(`record_entry`)뿐이다. 일·주·월 손실/연속 손실 가드와 자체 `max_concurrent_positions`(3)·투자비중 한도는 계좌 상태를 채우지 않아 사실상 비활성 — 최대 보유는 전략 config `position.max_position_count`(5)를 엔진이 직접 적용한다(근거 `reports/entry_guard_eval_20261107.json`). 매도(위험 축소)는 막지 않는다.
+- `safety_guard.py`: GoldenCross 엔진의 신규 매수 사전 점검. 실효 가드는 **시장 급락**(벤치 당일 수익률 ≤ −2%, 엔진 `_benchmark_change_today`)과 **일 신규 진입 3건 상한**(`record_entry`)뿐이며 다른 한도는 코드에 없다. 신규 진입 수는 엔진 실행 단위로 센다(실행마다 새로 생성). 최대 보유·종목당 비중은 전략 config `position.*`를 엔진이 직접 적용한다(근거 `reports/entry_guard_eval_20261107.json`). 매도(위험 축소)는 막지 않는다.
 
 ### strategy/
 - `dto.py`: 전략/유니버스/시그널 DTO

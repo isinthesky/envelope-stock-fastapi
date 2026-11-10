@@ -21,7 +21,7 @@ kis-strategy-alert-server/
 |   |   |   |-- account/, auth/, backtest/, market_data/, ohlcv/, order/
 |   |   |   |-- paper_trade/     # paper trading
 |   |   |   |-- recommendation/  # readiness, scan, rule-set services and DTOs
-|   |   |   |-- risk/            # SafetyGuard and risk/position-sizing DTOs
+|   |   |   |-- risk/            # SafetyGuard (new-buy guard) and its DTOs
 |   |   |   |-- screener/, strategy/  # strategies, schedulers, symbol validation, market regime
 |   |   |-- interface/           # + admin_session_gate.py (global login gate middleware)
 |   |       |-- api/             # REST and WebSocket routers, including ops/recommendation
@@ -79,7 +79,7 @@ Ignore generated or local-state directories when mapping the project: `.venv/`, 
 | `NotificationScheduler` | scheduler | `src/application/domain/strategy/notification_scheduler.py` | buy 11:20→11:30/14:20→14:30, sell 09:20→09:30/12:20→12:30; jobs registered only when `BUY_/SELL_NOTIFICATION_ENABLED` (both off in current prod env) |
 | `is_valid_krx_symbol` | function | `src/application/domain/strategy/symbol_validation.py` | `^[0-9A-Z]{6}$` KRX symbol check; filters memo rows before the pipeline |
 | `RecommendationScanService` | service | `src/application/domain/recommendation/recommendation_scan_service.py` | recommendation scan/readiness orchestration |
-| `SafetyGuard` | guard | `src/application/domain/risk/safety_guard.py` | GoldenCross new-buy pre-check. Effective guards: market crash (benchmark day return <= -2%) and daily new-entry cap 3 (`record_entry`). Loss/consecutive-loss guards and its own `max_concurrent_positions`(3) are effectively inert; max holdings = strategy config `max_position_count`(5) enforced in `GoldenCrossEngine` |
+| `SafetyGuard` | guard | `src/application/domain/risk/safety_guard.py` | GoldenCross new-buy pre-check. Effective guards: market crash (benchmark day return <= -2%) and daily new-entry cap 3 (`record_entry`). No other limits exist in this module; the entry count is per engine run (a new guard is created each run). Max holdings and per-symbol allocation = strategy config `position.*` enforced in `GoldenCrossEngine` |
 | `GoldenCrossEngine` | engine | `src/application/domain/strategy/golden_cross_engine.py` | live/dry-run execution: kill-switch, regime gate (fail-closed), closing-auction orders (ORD_DVSN 06), `reconcile_open_orders` |
 | `market_regime_ok` | function | `src/application/domain/strategy/market_regime.py` | shared ADX regime gate (scan/alerts fail-open, live fail-closed) |
 | `OrderService` | service | `src/application/domain/order/service.py` | order create/query/cancel/modify workflow |

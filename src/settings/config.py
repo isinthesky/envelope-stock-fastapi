@@ -587,10 +587,6 @@ class Settings(BaseSettings):
         description="[ETF] ETF 유니버스 종목코드 목록. 장수 48종 + TIGER 전 종목"
         "(레버리지·원자재·통화 제외, 인버스 포함) = 221종",
     )
-    sell_regime_aware_enabled: bool = Field(
-        default=False,
-        description="[#8 defer] 매도에 시장 레짐 반영(기본 OFF). 하드 손절은 이 값과 무관하게 항상 적용",
-    )
     sell_trend_stop_pct: float = Field(
         default=0.15, ge=0.05, le=0.40, description="[#7] 장기추세(MA165) 대비 이탈 손절 비율"
     )

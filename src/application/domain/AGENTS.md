@@ -35,7 +35,7 @@ domain/
 | Backtest facade | `backtest/service.py` | wraps engine and result summaries |
 | Live golden-cross execution | `strategy/golden_cross_engine.py` | kill-switch, regime gate, closing-auction orders, `reconcile_open_orders` |
 | Market regime gate | `strategy/market_regime.py` | shared ADX gate; scan/alerts fail-open, live fail-closed |
-| Risk guard | `risk/safety_guard.py` | effective: market-crash (-2%) and daily entry cap 3; other limits inert |
+| Risk guard | `risk/safety_guard.py` | market-crash (-2%) and per-run new-entry cap 3; no other limits (max holdings/allocation live in strategy config) |
 | Order operations | `order/service.py` | KIS order calls and repository updates |
 | Common indicators | `../common/indicators.py` | shared technical indicators, not strategy-only |
 | Access log use cases | `access_log/service.py` | owns its own session via `@transaction`; called from `api/access_log_router.py` |

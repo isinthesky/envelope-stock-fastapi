@@ -32,7 +32,7 @@ settings/
 - 캐시 TTL (`cache_ttl_*`, `cache_retention_*`)
 - OHLCV 캐시 (`ohlcv_cache_freshness_days`, `ohlcv_warmup_freshness_days`, `ohlcv_retention_days`(기본 3650 — 줄이면 02:00 정리 job이 2018~ 연구 데이터를 지운다), `ohlcv_max_api_days_per_call`(≤100))
 - KIS 인증/URL/Rate Limit (`kis_*`, `kis_api_*`, `order_*`)
-- 거래 환경 (`trading_environment`, `auto_reauth`, `smart_sleep`) — 리스크 한도는 `domain/risk/dto.py`(SafetyGuard)와 전략 config가 담당(`risk_*` 설정은 2026-11-07 제거)
+- 거래 환경 (`trading_environment`, `auto_reauth`, `smart_sleep`) — 신규 매수 횟수·시장 급락 한도는 `domain/risk/dto.py`(SafetyGuard), 최대 보유·종목당 비중은 전략 config `position.*`가 담당(설정 클래스에 `risk_*` 키 없음)
 - CORS/로깅 (`cors_*`, `log_level`, `log_to_file`, `log_file`, `log_max_bytes`, `log_backup_count`)
   - 실제 적용은 `logging_config.setup_logging()` 이 하며 `src/main.py` 최상단에서 호출된다(라우터/서비스 import 보다 앞).
   - 콘솔(stdout) 핸들러는 항상 유지, 파일 핸들러는 `log_to_file=true` 일 때만 추가된다(컨테이너는 별도 볼륨 마운트 필요).
@@ -43,7 +43,7 @@ settings/
   - `trusted_proxy_ips` 기본값은 `["127.0.0.0/8", "::1/128"]` 이며 `application/common/client_ip.py` 가 단일 출처로 소비한다. 운영은 nginx-proxy 경유 연결이 kis-network 게이트웨이 `172.18.0.1`로 보이므로 이를 추가해 둔다.
 - 관리자 로그인 (`admin_username`, `admin_password_hash`(scrypt), `admin_session_ttl_seconds`(43200), `admin_session_cookie_secure`(기본 False, 운영 HTTPS는 true), `admin_login_max_failures`(5), `admin_login_lockout_seconds`(900)) — 아이디/해시 중 하나라도 비면 로그인 비활성(fail-closed)
 - 대시보드/WS/uvicorn/Telegram (`dashboard_*`, `ws_*`, `uvicorn_*`, `telegram_*`)
-- 매수 전략/레짐/ETF (`gc_short_ma_period`/`gc_long_ma_period` 기본 55/165, `gc_regime_*`(필터 기본 OFF·mode `adx`·ADX14≥20·벤치 `069500`, 운영 env는 ON), `etf_universe_enabled`/`etf_universe_symbols`(221종), `gc_require_rsi_oversold`/`gc_rsi_threshold`, `fear_buy_*`, `sell_regime_aware_enabled`, `sell_trend_stop_pct`)
+- 매수 전략/레짐/ETF (`gc_short_ma_period`/`gc_long_ma_period` 기본 55/165, `gc_regime_*`(필터 기본 OFF·mode `adx`·ADX14≥20·벤치 `069500`, 운영 env는 ON), `etf_universe_enabled`/`etf_universe_symbols`(221종), `gc_require_rsi_oversold`/`gc_rsi_threshold`, `fear_buy_*`, `sell_trend_stop_pct`). 눌림 기준 기본값의 단일 출처는 `settings/trading_constants.py` `GC_OVERSOLD_THRESHOLD`(실주문·스캔·알림 공통)
 - 전략 실행/유니버스 스케줄 (`strategy_execution_hour/minute` 15:35, `strategy_execution_misfire_grace_seconds`(기본 90, ≥1), `strategy_reconcile_hour/minute` 16:10, `universe_refresh_hour/minute` 08:00)
 - 전략 실주문 체결 모델 (`strategy_order_price_type`: 기본 `closing`=장후 시간외 종가 `ORD_DVSN 06` | `limit`, `live_commission_rate` 0.00015 — 실현손익 추정용)
 - 전략 실행 경로 kill-switch (`strategy_live_trading_enabled`, env `STRATEGY_LIVE_TRADING_ENABLED`, 기본 `False`) — 강제 지점은 `GoldenCrossEngine.execute`(`domain/strategy/golden_cross_engine.py`) 첫 분기 한 곳이다.
