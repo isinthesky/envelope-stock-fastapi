@@ -2,6 +2,7 @@
 """
 Strategy Page Router - 전략 관리 페이지
 """
+
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -9,6 +10,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from src.settings.config import settings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -28,6 +30,7 @@ async def strategy_page(request: Request) -> HTMLResponse:
             "static_version": settings.app_version,
             "gc_short_ma": settings.gc_short_ma_period,
             "gc_long_ma": settings.gc_long_ma_period,
+            "gc_oversold_threshold": GC_OVERSOLD_THRESHOLD,
             "etf_universe_enabled": settings.etf_universe_enabled,
             "etf_universe_count": len(settings.etf_universe_symbols),
             # [regime] 진입 국면 게이트 현재값(상태 배지용, 읽기전용)

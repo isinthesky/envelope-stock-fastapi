@@ -26,6 +26,7 @@ from src.application.domain.backtest.position_manager import Position, PositionM
 from src.application.domain.backtest.result_builder import build_backtest_result
 from src.application.domain.strategy.dto import StrategyConfigDTO
 from src.application.domain.strategy.strategy_contract import GoldenCrossRiskExitReason
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 PendingSignal = Literal["buy", "sell"]
 
@@ -55,12 +56,13 @@ class BacktestEngine:
                 long_period=params.get("long_period", 165),
                 stoch_k_period=params.get("stoch_k_period", 14),
                 stoch_d_period=params.get("stoch_d_period", 3),
-                stoch_oversold=params.get("stoch_oversold", 30.0),
+                stoch_oversold=params.get("stoch_oversold", GC_OVERSOLD_THRESHOLD),
                 stoch_overbought=params.get("stoch_overbought", 70.0),
                 require_k_above_d_for_buy=params.get("require_k_above_d_for_buy", False),
                 require_k_below_d_for_sell=params.get("require_k_below_d_for_sell", False),
                 buy_recovery_threshold=params.get(
-                    "buy_recovery_threshold", params.get("stoch_oversold", 30.0) + 5.0
+                    "buy_recovery_threshold",
+                    params.get("stoch_oversold", GC_OVERSOLD_THRESHOLD) + 5.0,
                 ),
                 min_pullback_bars=params.get("min_pullback_bars", 2),
                 min_reentry_cooldown_bars=params.get("min_reentry_cooldown_bars", 5),

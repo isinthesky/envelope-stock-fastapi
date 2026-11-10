@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """임계값 SSOT 핀 테스트 (P1-B).
 
-'값이 다르니 통일하자'는 선의의 리팩터링이 전략 거동을 바꾸는 것을 막는다.
+규칙값이 여러 곳에 따로 정의돼 조용히 어긋나는 것을 막는다.
 값을 바꾸려면 이 테스트를 먼저 고쳐야 하고, 그 시점에 백테스트 재검증이 강제된다.
 
 주의: 환경변수로 튜닝 가능한 값(settings.*, SellScoreSettings.*)은 인스턴스가 아니라
@@ -9,6 +9,9 @@ model_fields의 **선언 기본값**을 검사한다. 운영자가 정당하게 
 빨간불이 되면 안 되기 때문이다.
 """
 
+from src.application.domain.recommendation.rule_set_validation_service import (
+    _UNIVERSE_STOCH_THRESHOLD,
+)
 from src.application.domain.strategy.dto import (
     GoldenCrossConfigDTO,
     SellPhaseEnum,
@@ -22,19 +25,62 @@ from src.application.domain.strategy.sell_strategy_service import SellStrategySe
 from src.application.domain.strategy.strategy_contract import DEFAULT_GOLDEN_CROSS_PULLBACK
 from src.settings.config import Settings
 from src.settings.sell_score_settings import DEFAULT_PEAK_RULE_THRESHOLDS, SellScoreSettings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 
-def test_live_entry_stoch_threshold_is_25_and_scan_default_is_30() -> None:
-    """실주문 기본값 25.0 / 스캔·백테스트 기준선 30.0은 의도된 차이다."""
-    assert StochasticConfig().oversold_threshold == 25.0
-    assert GoldenCrossConfigDTO().stochastic_config.oversold_threshold == 25.0
+def test_live_and_scan_share_one_oversold_threshold() -> None:
+    """눌림 기준은 실주문·스캔·알림·공개 스캔이 같은 상수 하나를 쓴다(2026-11-10 통일).
 
-    assert DEFAULT_GOLDEN_CROSS_PULLBACK.oversold_threshold == 30.0
-    assert PUBLIC_SCAN_STOCH_THRESHOLD == 30.0
-    assert Settings.model_fields["buy_notification_stoch_threshold"].default == 30.0
+    그 전에는 실주문 25.0 / 스캔·알림 30.0으로 달라, 알림에 뜬 종목이 실주문 조건이 아닐 수 있었다.
+    이 값을 바꾸면 실주문 진입 판정이 바뀌므로 백테스트 재검증 후에만 이 테스트를 고친다.
+    """
+    assert GC_OVERSOLD_THRESHOLD == 25.0
 
-    # 두 값이 같아졌다면 누군가 '통일'한 것이다 → 전략 거동 변경이므로 실패시킨다.
-    assert StochasticConfig().oversold_threshold != DEFAULT_GOLDEN_CROSS_PULLBACK.oversold_threshold
+    # 실주문
+    assert StochasticConfig().oversold_threshold == GC_OVERSOLD_THRESHOLD
+    assert GoldenCrossConfigDTO().stochastic_config.oversold_threshold == GC_OVERSOLD_THRESHOLD
+    # 스캔·추천·백테스트 기준 파라미터, 공개 스캔, 매수 알림, rule-set 검증 유니버스
+    assert DEFAULT_GOLDEN_CROSS_PULLBACK.oversold_threshold == GC_OVERSOLD_THRESHOLD
+    assert PUBLIC_SCAN_STOCH_THRESHOLD == GC_OVERSOLD_THRESHOLD
+    assert (
+        Settings.model_fields["buy_notification_stoch_threshold"].default == GC_OVERSOLD_THRESHOLD
+    )
+    assert _UNIVERSE_STOCH_THRESHOLD == GC_OVERSOLD_THRESHOLD
+
+
+def test_scan_service_and_api_defaults_use_the_shared_threshold() -> None:
+    """서비스·API 기본 인자에 리터럴이 다시 생기지 않도록 고정한다."""
+    import inspect
+
+    from src.application.domain.recommendation.recommendation_scan_service import (
+        RecommendationScanService,
+    )
+    from src.application.domain.strategy.buy_strategy_service import BuyStrategyService
+    from src.application.domain.strategy.recommendation_service import RecommendationService
+    from src.application.domain.strategy.strategy_service import StrategyService
+    from src.application.interface.api import recommendation_router, strategy_router
+
+    service_defaults = [
+        inspect.signature(func).parameters["stoch_threshold"].default
+        for func in (
+            BuyStrategyService.scan_golden_cross_candidates,
+            BuyStrategyService.scan_symbols,
+            RecommendationService.recommend,
+            StrategyService.scan_golden_cross_candidates,
+            StrategyService.get_golden_cross_recommendations,
+            RecommendationScanService.scan_candidates,
+        )
+    ]
+    assert service_defaults == [GC_OVERSOLD_THRESHOLD] * len(service_defaults)
+
+    api_defaults = []
+    for module in (strategy_router, recommendation_router):
+        for route in module.router.routes:
+            param = inspect.signature(route.endpoint).parameters.get("stoch_threshold")
+            if param is not None:
+                api_defaults.append(param.default.default)
+    assert len(api_defaults) == 5
+    assert api_defaults == [GC_OVERSOLD_THRESHOLD] * 5
 
 
 def test_gc_standard_preset_uses_live_stoch_default() -> None:
@@ -43,8 +89,8 @@ def test_gc_standard_preset_uses_live_stoch_default() -> None:
     assert preset.config.stochastic_config.oversold_threshold == 25.0
 
 
-def test_gc_aggressive_preset_overrides_stoch_to_scan_value() -> None:
-    """실주문 경로가 항상 25.0인 것은 아니다 — 프리셋 오버라이드가 이긴다."""
+def test_gc_aggressive_preset_overrides_the_shared_threshold() -> None:
+    """프리셋이 명시한 값은 그 전략에 한해 공통 기본값을 이긴다."""
     preset = STRATEGY_PRESETS["gc_aggressive"]
     assert preset.config.stochastic_config.oversold_threshold == 30.0
 

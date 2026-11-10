@@ -26,7 +26,7 @@
     <span class="arrow" aria-hidden="true">→</span>
     <span class="step">K ≥ 50<br><small>GC 활성</small></span>
     <span class="arrow" aria-hidden="true">→</span>
-    <span class="step">K 30~50<br><small>눌림목 대기</small></span>
+    <span class="step">K {{ gc_oversold_threshold|int }}~50<br><small>눌림목 대기</small></span>
     <span class="arrow" aria-hidden="true">→</span>
     <span class="step step-interest">K &lt; 30<br><small>매수 준비</small></span>
     <span class="arrow" aria-hidden="true">→</span>
@@ -37,7 +37,7 @@
 
   <p style="margin-top: 16px; font-size: 13px; color: #bae6fd;">
     <strong>매수 적기 핵심 조건:</strong>
-    ① 최근 Stoch K &lt; 30 이력&nbsp;&nbsp;
+    ① 최근 Stoch K &lt; {{ gc_oversold_threshold|int }} 이력&nbsp;&nbsp;
     ② 과매도 이후 K 회복·상승&nbsp;&nbsp;
     ③ K &gt; D + MA갭 0~8%
   </p>

@@ -8,7 +8,7 @@ Public Strategy Service - 공개 전략 포털(/page/) 도메인 서비스
 - Redis 미연결 시 fail-closed 503 (KIS 호출 보호가 무력화되지 않도록)
 - IP(SHA-256 해시)별 쿨다운: SET NX EX
 - 전역 단일 실행 락: SET NX EX + finally 해제 (프로세스 중단 시 TTL 자동 해제)
-- 서버 고정 한도(stoch_threshold=30, gc_only, include_etf, limit, max_concurrent)로만
+- 서버 고정 한도(stoch_threshold=GC_OVERSOLD_THRESHOLD, gc_only, include_etf, limit, max_concurrent)로만
   StrategyService.scan_golden_cross_candidates 호출
 
 공개 추천은 스케줄러가 생성한 스냅샷 캐시만 읽으며, 재계산을 유발하지 않는다.
@@ -34,18 +34,19 @@ from src.application.common.exceptions import (
     StrategyError,
     ValidationError,
 )
+from src.application.domain.market_data.service import MarketDataService
 from src.application.domain.strategy.public_dto import (
     PublicGoldenCrossScanDTO,
     PublicMarket,
     PublicRecommendationSnapshotDTO,
-    PublicSellAnalysisDTO,
     PublicScanCapabilitiesDTO,
     PublicScanMarketOptionDTO,
+    PublicSellAnalysisDTO,
     PublicUniverseMode,
 )
 from src.application.domain.strategy.strategy_service import StrategyService
-from src.application.domain.market_data.service import MarketDataService
 from src.settings.config import settings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ PUBLIC_SELL_ANALYSIS_COOLDOWN_KEY_PREFIX = "public:strategy:sell-analysis:cooldo
 PUBLIC_SELL_ANALYSIS_LOCK_KEY = "public:strategy:sell-analysis:lock"
 
 # 공개 스캔 서버 고정 정책 (요청으로 조작 불가)
-PUBLIC_SCAN_STOCH_THRESHOLD = 30.0
+PUBLIC_SCAN_STOCH_THRESHOLD = GC_OVERSOLD_THRESHOLD
 PUBLIC_SCAN_GC_ONLY = True
 PUBLIC_SCAN_INCLUDE_ETF = True
 

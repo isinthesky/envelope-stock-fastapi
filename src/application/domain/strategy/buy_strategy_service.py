@@ -28,11 +28,11 @@ from src.adapters.database.repositories.stock_universe_repository import (
 from src.adapters.external.dart_api import FinancialScreeningDTO, get_dart_client
 from src.application.common.decorators import transaction
 from src.application.common.indicators import TechnicalIndicators
-from src.application.domain.strategy.market_regime import market_regime_ok
 from src.application.domain.strategy.dto import (
     GoldenCrossScanItemDTO,
     GoldenCrossScanListDTO,
 )
+from src.application.domain.strategy.market_regime import market_regime_ok
 from src.application.domain.strategy.ohlcv_data_loader import (
     LoadResult,
     LoadType,
@@ -49,6 +49,7 @@ from src.application.domain.strategy.strategy_contract import (
     GOLDEN_CROSS_SCAN_STATE_ORDER,
 )
 from src.settings.config import settings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 logger = logging.getLogger(__name__)
 
@@ -344,7 +345,7 @@ class BuyStrategyService:
         self,
         session: AsyncSession,
         market: str | None = None,
-        stoch_threshold: float = 30.0,
+        stoch_threshold: float = GC_OVERSOLD_THRESHOLD,
         gc_only: bool = True,
         include_etf: bool = True,
         limit: int = 1000,
@@ -367,7 +368,7 @@ class BuyStrategyService:
         Args:
             session: Database Session (@transaction에서 주입)
             market: 시장 필터 (KOSPI/KOSDAQ/ETF)
-            stoch_threshold: Stochastic 과매도 임계값 (기본 30)
+            stoch_threshold: Stochastic 과매도 임계값 (기본 GC_OVERSOLD_THRESHOLD)
             gc_only: 골든크로스 활성 종목만 반환 (기본 True)
             include_etf: ETF 종목도 함께 스캔 (기본 True)
             cache_freshness_days: 캐시 신선도 기준 (일).
@@ -569,7 +570,7 @@ class BuyStrategyService:
         self,
         session: AsyncSession,
         symbols: list[dict],
-        stoch_threshold: float = 30.0,
+        stoch_threshold: float = GC_OVERSOLD_THRESHOLD,
         gc_only: bool = True,
         force_refresh: bool = False,
     ) -> GoldenCrossScanListDTO:
@@ -581,7 +582,7 @@ class BuyStrategyService:
         Args:
             session: Database Session (@transaction에서 주입)
             symbols: 스캔할 종목 목록 [{"symbol": "...", "name": "...", "market": "..."}]
-            stoch_threshold: Stochastic 과매도 임계값 (기본 30)
+            stoch_threshold: Stochastic 과매도 임계값 (기본 GC_OVERSOLD_THRESHOLD)
             gc_only: 골든크로스 활성 종목만 반환 (기본 True)
             force_refresh: True면 캐시와 관계없이 최신 데이터 요청
 

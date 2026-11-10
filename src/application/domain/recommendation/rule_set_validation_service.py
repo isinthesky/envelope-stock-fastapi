@@ -36,8 +36,9 @@ from src.application.domain.backtest.walk_forward import (
 )
 from src.application.domain.recommendation.dto import RecommendationRuleSetDTO
 from src.application.domain.strategy.buy_strategy_service import BuyStrategyService
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
-_UNIVERSE_STOCH_THRESHOLD = 30.0
+_UNIVERSE_STOCH_THRESHOLD = GC_OVERSOLD_THRESHOLD
 _PREFERRED_GC_STATES = ("OPTIMAL_BUY", "READY_TO_BUY", "BUY_INTEREST", "WAITING_FOR_PULLBACK")
 
 

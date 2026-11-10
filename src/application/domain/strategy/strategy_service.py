@@ -69,6 +69,7 @@ from src.application.domain.strategy.risk_contract import (
 )
 from src.application.domain.strategy.symbol_validation import split_valid_symbol_pairs
 from src.settings.config import settings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 if TYPE_CHECKING:
     from src.adapters.database.repositories.analysis_history_repository import (
@@ -678,7 +679,7 @@ class StrategyService:
         self,
         session: AsyncSession,
         market: str | None = None,
-        stoch_threshold: float = 30.0,
+        stoch_threshold: float = GC_OVERSOLD_THRESHOLD,
         gc_only: bool = True,
         include_etf: bool = True,
         limit: int = 1000,
@@ -712,7 +713,7 @@ class StrategyService:
         self,
         session: AsyncSession,
         market: str | None = None,
-        stoch_threshold: float = 30.0,
+        stoch_threshold: float = GC_OVERSOLD_THRESHOLD,
         gc_only: bool = True,
         include_etf: bool = True,
         limit: int = 1000,

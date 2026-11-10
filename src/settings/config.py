@@ -11,6 +11,8 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
+
 
 class Settings(BaseSettings):
     """애플리케이션 환경 설정"""
@@ -664,7 +666,8 @@ class Settings(BaseSettings):
         description="ETF 본체 종목코드 → 대장주 2종 종목코드 매핑(매도 알림 보조 판정용)",
     )
     buy_notification_stoch_threshold: float = Field(
-        default=30.0, description="매수 알림 골든크로스 추천 Stochastic 임계값"
+        default=GC_OVERSOLD_THRESHOLD,
+        description="매수 알림 골든크로스 추천 눌림 기준(실주문과 같은 기본값)",
     )
     buy_notification_top_n: int = Field(default=5, ge=1, description="매수 알림 Top 종목 수")
     buy_notification_top_industries_n: int = Field(

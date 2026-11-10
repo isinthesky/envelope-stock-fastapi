@@ -31,6 +31,7 @@ from src.application.domain.strategy.buy_strategy_service import BuyStrategyServ
 from src.application.domain.strategy.dto import StrategyConfigDTO
 from src.application.domain.strategy.risk_contract import DEFAULT_PEAK_DRAWDOWN_STOP_RATIO
 from src.settings.config import settings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 router = APIRouter(prefix="/api/v1/backtest", tags=["Backtest"])
 
@@ -96,7 +97,7 @@ async def _select_universe_symbols(
     buy_service = BuyStrategyService(session=session)
     scan = await buy_service.scan_golden_cross_candidates(
         market=request.market,
-        stoch_threshold=float(base_strategy_params.get("stoch_oversold", 30.0)),
+        stoch_threshold=float(base_strategy_params.get("stoch_oversold", GC_OVERSOLD_THRESHOLD)),
         gc_only=False,
         include_etf=include_etf,
         limit=max(request.limit * 5, request.limit),
@@ -125,7 +126,7 @@ async def run_universe_golden_cross_backtest(
         "long_period": settings.gc_long_ma_period,
         "stoch_k_period": 14,
         "stoch_d_period": 3,
-        "stoch_oversold": 30.0,
+        "stoch_oversold": GC_OVERSOLD_THRESHOLD,
         "stoch_overbought": 70.0,
         "require_k_above_d_for_buy": False,
         "require_k_below_d_for_sell": False,

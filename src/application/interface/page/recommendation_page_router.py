@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from src.settings.config import settings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -25,6 +26,7 @@ async def recommendation_page(request: Request) -> HTMLResponse:
         "page/recommendation.html",
         {
             "active_page": "recommendation",
+            "gc_oversold_threshold": GC_OVERSOLD_THRESHOLD,
             "static_version": settings.app_version,
         },
     )

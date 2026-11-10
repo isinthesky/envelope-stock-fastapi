@@ -56,6 +56,7 @@ from src.application.domain.strategy.dto import (
 )
 from src.application.domain.strategy.sell_risk_backfill_service import SellRiskBackfillService
 from src.application.domain.strategy.sell_rule_research_service import SellPeakRuleResearchService
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 router = APIRouter()
 admin_router = APIRouter()
@@ -160,7 +161,7 @@ async def scan_golden_cross(
     service: StrategyServiceDep,
     market: str | None = Query(default=None, description="시장 구분 (KOSPI/KOSDAQ/ETF)"),
     stoch_threshold: float = Query(
-        default=30.0, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
+        default=GC_OVERSOLD_THRESHOLD, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
     ),
     gc_only: bool = Query(default=True, description="골든크로스 활성 종목만 반환"),
     include_etf: bool = Query(default=True, description="ETF 종목 포함 여부"),
@@ -208,7 +209,7 @@ async def golden_cross_recommendations(
     service: StrategyServiceDep,
     market: str | None = Query(default=None, description="시장 구분 (KOSPI/KOSDAQ/ETF)"),
     stoch_threshold: float = Query(
-        default=30.0, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
+        default=GC_OVERSOLD_THRESHOLD, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
     ),
     gc_only: bool = Query(default=True, description="골든크로스 활성 종목만 반환"),
     include_etf: bool = Query(default=True, description="ETF 종목 포함 여부"),
@@ -260,7 +261,7 @@ async def notify_golden_cross_recommendations(
     admin_access: AdminAccessDep = None,
     market: str | None = Query(default=None, description="시장 구분 (KOSPI/KOSDAQ/ETF)"),
     stoch_threshold: float = Query(
-        default=30.0, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
+        default=GC_OVERSOLD_THRESHOLD, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
     ),
     gc_only: bool = Query(default=True, description="골든크로스 활성 종목만 반환"),
     include_etf: bool = Query(default=True, description="ETF 종목 포함 여부"),
@@ -319,7 +320,7 @@ async def scan_golden_cross_symbols(
     symbols: list[dict],
     buy_service: BuyStrategyServiceDep,
     stoch_threshold: float = Query(
-        default=30.0, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
+        default=GC_OVERSOLD_THRESHOLD, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
     ),
     gc_only: bool = Query(default=True, description="골든크로스 활성 종목만 반환"),
 ) -> ResponseDTO[GoldenCrossScanListDTO]:
