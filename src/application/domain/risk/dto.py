@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """Risk/SafetyGuard DTOs
 
-기존 코드에서 사용되던 SafetyGuard 관련 DTO만 분리.
-(뉴스 기반 단타 기능 제거 목적)
+실주문 엔진이 실제로 입력을 채우는 한도만 둔다(2026-11-10 정리).
+일·주·월 손실, 연속 손실, 쿨다운, 자체 최대 보유 수, 투자 비중·사이징 한도는 엔진이 입력을
+채우지 않아 한 번도 발동하지 않았으므로 제거했다. 최대 보유 수와 종목당 비중의 정본은
+전략 config(`position.max_position_count`, `position.allocation_ratio`)다.
 """
 
 from pydantic import Field
@@ -10,61 +12,27 @@ from pydantic import Field
 from src.application.common.dto import BaseDTO
 
 
-class PositionSizingConfigDTO(BaseDTO):
-    """포지션 사이징 설정 DTO"""
-
-    max_position_ratio: float = Field(
-        default=0.08, description="종목당 최대 비중 (8%)", ge=0.05, le=0.5
-    )
-    max_concurrent_positions: int = Field(
-        default=3, description="동시 보유 최대 종목 수", ge=1, le=10
-    )
-    max_daily_investment_ratio: float = Field(
-        default=0.5, description="일일 최대 투자 비중 (50%)", ge=0.1, le=1.0
-    )
-
-    # 변동성 기반 사이징
-    use_volatility_sizing: bool = Field(
-        default=False, description="변동성 기반 포지션 사이징 사용"
-    )
-    per_trade_risk_ratio: float = Field(
-        default=0.02, description="거래당 계좌 리스크 비율 (2%)", ge=0.005, le=0.05
-    )
-
-
 class RiskLimitConfigDTO(BaseDTO):
-    """리스크 한도 설정 DTO"""
+    """신규 매수 차단 한도 DTO"""
 
-    daily_loss_limit_ratio: float = Field(
-        default=-0.04, description="일일 손실 한도 (-4%)", ge=-0.1, le=0.0
+    max_daily_trades: int = Field(
+        default=3,
+        description=(
+            "엔진 실행 1회당 신규 매수 접수 상한. SafetyGuard는 실행마다 새로 만들어지므로 "
+            "정규 스케줄(평일 1회)에서는 일 상한과 같고, 같은 날 수동 재실행은 다시 0부터 센다"
+        ),
+        ge=1,
+        le=10,
     )
-    weekly_loss_limit_ratio: float = Field(
-        default=-0.07, description="주간 손실 한도 (-7%)", ge=-0.2, le=0.0
-    )
-    monthly_loss_limit_ratio: float = Field(
-        default=-0.15, description="월간 손실 한도 (-15%)", ge=-0.3, le=0.0
-    )
-
-    max_daily_trades: int = Field(default=3, description="일일 최대 거래 횟수", ge=1, le=10)
-    max_consecutive_losses: int = Field(
-        default=3, description="연속 손실 허용 횟수", ge=1, le=10
-    )
-    cooldown_after_loss_minutes: int = Field(
-        default=30, description="손절 후 쿨다운 시간 (분)", ge=0, le=120
-    )
-
     market_crash_threshold: float = Field(
-        default=-0.02, description="시장 급락 임계 (코스피 -2%)", ge=-0.1, le=0.0
+        default=-0.02, description="시장 급락 임계 (벤치 당일 수익률 -2%)", ge=-0.1, le=0.0
     )
 
 
 class SafetyGuardConfigDTO(BaseDTO):
     """안전장치 설정 DTO"""
 
-    position_sizing: PositionSizingConfigDTO = Field(default_factory=PositionSizingConfigDTO)
     risk_limits: RiskLimitConfigDTO = Field(default_factory=RiskLimitConfigDTO)
 
-    enable_daily_loss_guard: bool = Field(default=True, description="일일 손실 한도 가드")
-    enable_trade_count_guard: bool = Field(default=True, description="거래 횟수 가드")
-    enable_consecutive_loss_guard: bool = Field(default=True, description="연속 손실 가드")
+    enable_trade_count_guard: bool = Field(default=True, description="신규 매수 횟수 가드")
     enable_market_crash_guard: bool = Field(default=True, description="시장 급락 가드")

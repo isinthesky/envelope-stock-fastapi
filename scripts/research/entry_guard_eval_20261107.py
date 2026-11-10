@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """SafetyGuard(일일·주간·월간 손실, 연속손실, 시장급락, 일 진입 수) 연결 여부 판정용 수익률 검증.
 
+⚠️ 이력 스크립트(2026-11-10 주석): 실행 당시 V1은 일·주·월 손실/연속 손실 한도까지 포함한
+"SafetyGuard 기본 한도 전부"였다. 그 한도들은 한 번도 걸리지 않아 라이브와 EntryGuardConfig
+기본값에서 제거됐고, 지금 이 스크립트의 V1은 급락 + 일 진입 3건 두 가드다(당시 결과와 거래 목록 동일).
+
 결정 규칙(실행 전 고정, 2026-11-07):
   V1(SafetyGuard 기본 한도 전부) vs V0(가드 없음 = 현재 라이브의 무효 가드) 비교에서
   dev OOS Sharpe(rf3) 하락이 0.02 이하이고 MDD가 1%p 이상 개선되면 → "연결",
@@ -30,9 +34,9 @@ sys.modules["research_suite"] = suite  # dataclass가 모듈을 sys.modules에�
 assert _spec.loader
 _spec.loader.exec_module(suite)
 
-from src.application.domain.backtest.cash_interest import (
+from src.application.domain.backtest.cash_interest import (  # noqa: E402
     APPROX_KRW_CASH_RATE_SCHEDULE,
-)  # noqa: E402
+)
 from src.application.domain.backtest.entry_guard import EntryGuardConfig  # noqa: E402
 from src.application.domain.backtest.portfolio_parity_engine import (  # noqa: E402
     PortfolioConstraints,

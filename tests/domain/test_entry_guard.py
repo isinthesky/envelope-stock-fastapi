@@ -25,20 +25,32 @@ def _ctx(**kw) -> EntryGuardDay:
 
 
 def test_default_limits_match_live_safety_guard_defaults() -> None:
+    """기본값 = 라이브가 실제로 적용하는 두 가드. 연구용 한도는 기본 꺼짐."""
     from src.application.domain.risk.dto import RiskLimitConfigDTO
 
     live = RiskLimitConfigDTO()
     cfg = EntryGuardConfig()
-    assert cfg.daily_loss_limit == live.daily_loss_limit_ratio
-    assert cfg.weekly_loss_limit == live.weekly_loss_limit_ratio
-    assert cfg.monthly_loss_limit == live.monthly_loss_limit_ratio
     assert cfg.max_daily_entries == live.max_daily_trades
-    assert cfg.max_consecutive_losses_today == live.max_consecutive_losses
     assert cfg.market_crash_threshold == live.market_crash_threshold
+    assert cfg.daily_loss_limit is None
+    assert cfg.weekly_loss_limit is None
+    assert cfg.monthly_loss_limit is None
+    assert cfg.max_consecutive_losses_today is None
+
+
+def test_default_guard_ignores_losses_like_live() -> None:
+    cfg = EntryGuardConfig(benchmark_returns={D: -0.01})
+    assert check_entry(cfg, _ctx(equity_now=80.0, consecutive_losses_today=9)) is None
 
 
 def test_each_guard_blocks_and_passes() -> None:
-    cfg = EntryGuardConfig(benchmark_returns={D: -0.025})
+    research = dict(
+        daily_loss_limit=-0.04,
+        weekly_loss_limit=-0.07,
+        monthly_loss_limit=-0.15,
+        max_consecutive_losses_today=3,
+    )
+    cfg = EntryGuardConfig(benchmark_returns={D: -0.025}, **research)
     assert check_entry(cfg, _ctx(equity_now=95.9)) == "guard_daily_loss"
     hist = [100.0] * 24 + [93.0]  # 5거래일 전 100 → 92는 −8%, 전일 대비는 −1%
     assert check_entry(cfg, _ctx(equity_now=92.0, equity_history=hist)) == "guard_weekly_loss"

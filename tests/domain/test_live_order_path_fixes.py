@@ -486,7 +486,7 @@ def test_default_scan_ma_matches_default_strategy_config() -> None:
 def test_safety_guard_market_crash_and_daily_entry_cap() -> None:
     from src.application.domain.risk.safety_guard import SafetyGuard
 
-    guard = SafetyGuard(initial_capital=Decimal("10000000"))
+    guard = SafetyGuard()
     assert guard.can_trade()[0] is True
     guard.update_market_change(-0.021)
     assert guard.can_trade()[0] is False  # 시장 급락 → 신규 매수 차단

@@ -2,11 +2,14 @@
 """
 Entry Guard - SafetyGuard 규칙의 백테스트 재현(신규 진입만 차단, 청산은 막지 않음)
 
-라이브 `domain/risk/safety_guard.py`의 기본 한도(`RiskLimitConfigDTO`)를 그대로 쓴다.
-라이브와 다른 점: 라이브는 실행마다 빈 통계로 새로 만들어져 아무것도 막지 못한다.
-여기서는 "작동하는" 형태로 재현해 수익률 영향을 측정한다.
+기본값은 라이브 `domain/risk/safety_guard.py`가 실제로 적용하는 두 가드와 같다:
+일 신규 진입 상한(`max_daily_entries`)과 시장 급락(`market_crash_threshold`).
+
+손실 한도·연속 손실 필드는 **연구용**이다(기본 None = 미적용). 라이브에는 대응 가드가 없다
+(2026-11-10 제거 — 입력이 채워지지 않아 발동한 적이 없었고, 2026-11-07 재현에서도 한 번도
+걸리지 않았다: reports/entry_guard_eval_20261107.json). 값을 주면 아래 정의로 평가한다.
 - 손실 한도는 실현손익이 아니라 일별 시가평가 자산(전일 종가 대비 당일 청산 후 자산) 기준이다.
-- 연속 손실은 라이브 TradingDayStats와 같이 일 단위다(당일 연속 손실 청산 수).
+- 연속 손실은 일 단위다(당일 연속 손실 청산 수).
 """
 
 from __future__ import annotations
@@ -17,12 +20,12 @@ from datetime import date
 
 @dataclass(frozen=True, slots=True)
 class EntryGuardConfig:
-    daily_loss_limit: float | None = -0.04
-    weekly_loss_limit: float | None = -0.07  # 5거래일 전 대비
-    monthly_loss_limit: float | None = -0.15  # 21거래일 전 대비
-    max_daily_entries: int | None = 3
-    max_consecutive_losses_today: int | None = 3
-    market_crash_threshold: float | None = -0.02  # 벤치 당일 수익률
+    daily_loss_limit: float | None = None  # 연구용(라이브에 없음). 예: -0.04
+    weekly_loss_limit: float | None = None  # 연구용. 5거래일 전 대비. 예: -0.07
+    monthly_loss_limit: float | None = None  # 연구용. 21거래일 전 대비. 예: -0.15
+    max_daily_entries: int | None = 3  # 라이브 RiskLimitConfigDTO.max_daily_trades
+    max_consecutive_losses_today: int | None = None  # 연구용. 예: 3
+    market_crash_threshold: float | None = -0.02  # 라이브와 동일. 벤치 당일 수익률
     benchmark_returns: dict[date, float] = field(default_factory=dict, compare=False, hash=False)
 
     def describe(self) -> str:

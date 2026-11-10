@@ -189,7 +189,8 @@ class Settings(BaseSettings):
     auto_reauth: bool = Field(default=True, description="토큰 자동 갱신 여부")
     smart_sleep: float = Field(default=0.1, ge=0.0, description="API 호출 간격 (초)")
 
-    # 리스크 한도의 단일 출처는 domain/risk/dto.py(SafetyGuard)와 전략 config(position.max_position_count)다.
+    # 리스크 한도의 단일 출처: 신규 매수 횟수·시장 급락은 domain/risk/dto.py(SafetyGuard),
+    # 최대 보유 수·종목당 비중은 전략 config(position.*)다.
     # 이전 risk_* 설정 7종은 어디서도 참조되지 않아 2026-11-07 제거(.env에 남아 있어도 extra="ignore"로 무해).
 
     # ==================== CORS 설정 ====================

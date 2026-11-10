@@ -23,8 +23,8 @@ import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.adapters.cache.redis_client import get_redis_client
-from src.adapters.database.models.strategy import StrategyModel
 from src.adapters.database.models.stock_universe import MarketType
+from src.adapters.database.models.strategy import StrategyModel
 from src.adapters.database.models.strategy_signal import SignalStatus, SignalType
 from src.adapters.database.models.strategy_symbol_state import SymbolState
 from src.adapters.database.repositories.strategy_repository import StrategyRepository
@@ -37,7 +37,9 @@ from src.adapters.database.repositories.strategy_symbol_state_repository import 
 from src.adapters.external.kis_api.client import KISAPIClient, get_kis_client
 from src.application.common.indicators import TechnicalIndicators
 from src.application.domain.account.service import AccountService
+from src.application.domain.backtest.cost_schedule import get_latest_backtest_cost_schedule
 from src.application.domain.order.dto import OrderCreateRequestDTO
+from src.application.domain.order.order_id import split_order_id
 from src.application.domain.order.service import OrderService
 from src.application.domain.risk.safety_guard import SafetyGuard
 from src.application.domain.strategy.dto import (
@@ -45,8 +47,6 @@ from src.application.domain.strategy.dto import (
     StrategyExecuteResultDTO,
     StrategySignalDTO,
 )
-from src.application.domain.backtest.cost_schedule import get_latest_backtest_cost_schedule
-from src.application.domain.order.order_id import split_order_id
 from src.application.domain.strategy.market_regime import market_regime_ok
 from src.application.domain.strategy.ohlcv_data_loader import (
     OHLCVDataLoader,
@@ -1010,19 +1010,14 @@ class GoldenCrossEngine:
             return GoldenCrossConfigDTO()
 
     async def _init_safety_guard(self, strategy: StrategyModel) -> SafetyGuard:
-        """SafetyGuard 초기화"""
-        try:
-            account_service = await self._get_account_service()
-            balance = await account_service.get_account_balance(
-                strategy.account_no, use_cache=False
-            )
-            initial_capital = Decimal(str(balance.total_balance))
-            if initial_capital <= 0:
-                raise ValueError("account total balance is zero")
-        except Exception:
-            initial_capital = Decimal("10_000_000")
+        """SafetyGuard 초기화(실행마다 새로 만든다 → 신규 매수 횟수는 실행 단위로 센다).
 
-        return SafetyGuard(initial_capital=initial_capital)
+        이전에는 계좌 잔고를 조회해 초기 자본으로 넘겼으나, 그 값을 쓰던 손실·비중 한도는
+        입력이 채워지지 않아 발동한 적이 없어 제거했다(2026-11-10). 매수 금액 계산용 잔고 조회는
+        `_execute_buy`가 따로 한다.
+        """
+        _ = strategy
+        return SafetyGuard()
 
     def _create_dry_run_signal_dto(
         self,
