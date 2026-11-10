@@ -146,7 +146,7 @@ async function loadOpsSummary() {
     document.getElementById('sell-watchlist').innerHTML = `
       <p>활성 추적: <strong>${data.sell_watchlist.active_tracking_count}</strong></p>
       <ul>
-        ${data.sell_watchlist.items.map(item => `<li>${esc(item.symbol)} ${esc(item.name || '')} / ${esc(item.final_stage || item.sell_stage || '-')}</li>`).join('') || '<li>-</li>'}
+        ${data.sell_watchlist.items.map(item => `<li>${esc(item.symbol)} ${esc(item.name || '')} / ${esc(item.live_exit?.triggered ? '청산 조건 충족: ' + (item.live_exit.reason_name || item.live_exit.reason || '') : (item.live_exit?.status_name || '평가 불가'))} · 참고 ${esc(item.final_stage || item.sell_stage || '-')}</li>`).join('') || '<li>-</li>'}
       </ul>
     `;
     document.getElementById('cash-plan').innerHTML = `

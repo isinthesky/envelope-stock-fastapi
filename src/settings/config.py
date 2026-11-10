@@ -588,7 +588,10 @@ class Settings(BaseSettings):
         "(레버리지·원자재·통화 제외, 인버스 포함) = 221종",
     )
     sell_trend_stop_pct: float = Field(
-        default=0.15, ge=0.05, le=0.40, description="[#7] 장기추세(MA165) 대비 이탈 손절 비율"
+        default=0.15,
+        ge=0.05,
+        le=0.40,
+        description="[#7] 장기추세(MA165) 대비 이탈 기준. 참고 분석에서 최소 REDUCE_2(전량 손절 아님)",
     )
 
     # ==================== 스케줄러 시간표 (StrategyScheduler) ====================

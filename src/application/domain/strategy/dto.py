@@ -1216,6 +1216,11 @@ class PortfolioCashActionDTO(BaseDTO):
     suggested_sell_ratio: float = Field(description="권장 매도 비중", ge=0.0, le=1.0)
     urgency_score: float = Field(description="긴급도 점수", ge=0.0)
     profit_ratio: float | None = Field(default=None, description="현재 수익률")
+    live_exit_triggered: bool = Field(
+        default=False,
+        description="실주문 청산 규칙 충족 여부(최우선 정렬). 권장 행동·비중은 참고 분석 기준",
+    )
+    live_exit_reason: str | None = Field(default=None, description="실주문 청산 사유 표시 이름")
     reasons: list[str] = Field(default_factory=list, description="판단 근거")
     note: str | None = Field(default=None, description="보조 메모")
 

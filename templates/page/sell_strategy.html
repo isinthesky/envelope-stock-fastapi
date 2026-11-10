@@ -96,6 +96,9 @@
       <label style="font-size: 12px;">진입가 (선택):</label>
       <input id="entry_price_input" type="number" placeholder="예: 50000" style="width: 100px;" />
       <span style="font-size: 11px; color: #64748b; margin-left: 8px;">수익률 기반 동적 임계값 적용</span>
+      <label style="font-size: 12px; margin-left: 16px;">진입일 (선택):</label>
+      <input id="entry_date_input" type="date" style="width: 140px;" />
+      <span style="font-size: 11px; color: #64748b; margin-left: 8px;">추적 저장 시 실주문 청산 규칙을 진입일부터 재생</span>
     </div>
     <div class="row" style="margin-top: 8px;">
       <label style="font-size: 12px;">Stoch 임계값:</label>
@@ -130,7 +133,8 @@
           <th>종목코드</th>
           <th>종목명</th>
           <th>현재가</th>
-          <th>비중축소</th>
+          <th title="실주문 청산 규칙(손절 15%·데드크로스·익절·트레일링·최대 보유)과 같은 규칙으로 판정. 기본 전략 설정, 직전 확정 일봉 기준">실주문 청산 판정</th>
+          <th title="점수·단계 기반 참고 분석(분석 엔진 E2)">참고 단계</th>
           <th>RSI</th>
           <th>분석시간</th>
           <th style="width: 100px;"></th>
@@ -274,6 +278,11 @@
         <label>진입가 (매수가)</label>
         <input type="number" id="edit_entry_price" placeholder="예: 50000" step="1" />
         <p style="font-size: 11px; color: #64748b; margin-top: 4px;">수익률 기반 동적 임계값 적용에 사용됩니다.</p>
+      </div>
+      <div class="form-group">
+        <label>진입일 (매수 거래일)</label>
+        <input type="date" id="edit_entry_date" />
+        <p style="font-size: 11px; color: #64748b; margin-top: 4px;">진입가와 진입일이 모두 있으면 실주문 청산 규칙 5개를 전부 판정합니다. 비우면 손절·트레일링·최대 보유 일부가 "미평가"로 표시됩니다. 수정하면 다음 갱신에서 다시 판정합니다.</p>
       </div>
       <div class="form-group">
         <label>메모</label>

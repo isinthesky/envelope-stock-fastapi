@@ -1105,6 +1105,7 @@ class StrategyService:
                         is_volume_peak=live.is_volume_peak,
                         overbought_sell_blocked=live.overbought_sell_blocked,
                         volume_ratio=live.volume_ratio,
+                        **self._stored_live_exit_fields(model),
                     )
                 )
             except Exception:
@@ -1151,6 +1152,7 @@ class StrategyService:
                         is_volume_peak=False,
                         overbought_sell_blocked=False,
                         volume_ratio=None,
+                        **self._stored_live_exit_fields(model),
                     )
                 )
         return self.build_portfolio_cash_plan(
@@ -1379,6 +1381,15 @@ class StrategyService:
         )
 
     # ==================== 실주문 청산 판정 (strategy/live_exit.py) ====================
+
+    @staticmethod
+    def _stored_live_exit_fields(model) -> dict:
+        """현금 계획 입력용: 저장된 실주문 청산 판정(갱신 시 계산된 값)을 그대로 전달한다."""
+        live = live_exit_dto_from_model(model)
+        return {
+            "live_exit_triggered": live.triggered,
+            "live_exit_reason": live.reason_name if live.triggered else None,
+        }
 
     async def _load_confirmed_candles(
         self, session: AsyncSession, symbol: str, entry_date: date | None, now: datetime

@@ -189,6 +189,12 @@ function renderResults(results) {
       ? d.sell_reasons.slice(0, 3).map(esc).join(' · ')
       : esc(d.sell_phase_action || '-');
     const flags = [];
+    // 실주문 청산 규칙 판정(live_exit). 이 화면은 진입일·전략 상태를 보내지 않으므로 일부 규칙은 미평가다.
+    if (d.live_exit?.triggered) {
+      flags.push(`🔴실주문 청산 조건: ${d.live_exit.reason_name || d.live_exit.reason || ''}`);
+    } else if (d.live_exit?.status === 'partial') {
+      flags.push('ℹ️실주문 판정 일부 미평가(진입일 없음)');
+    }
     if (d.is_stop_loss_triggered) flags.push('🛑손절');
     if (d.is_take_profit_triggered) flags.push('🎯익절');
     const inputHigh = r.input.high ? Number(r.input.high) : null;

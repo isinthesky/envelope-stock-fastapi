@@ -178,6 +178,12 @@ class PortfolioCashPlanner:
             elif instrument_profile["is_etf_like"] and final_stage in {"REDUCE_1", "REDUCE_2"}:
                 note = "ETF 계열은 수익 구간에서 선제 현금화 기준을 강화"
 
+            # 실주문 청산 규칙 판정(저장된 결과). 점수·비중 계산에는 넣지 않고 표시·정렬에만 쓴다.
+            live_exit_triggered = bool(getattr(item, "live_exit_triggered", False))
+            live_exit_reason = getattr(item, "live_exit_reason", None)
+            if live_exit_triggered:
+                reasons.insert(0, f"실주문 청산 조건 충족: {live_exit_reason or '-'}")
+
             non_negative_score = max(score, 0.0)
             scored_actions.append(
                 PortfolioCashActionDTO(
@@ -190,13 +196,16 @@ class PortfolioCashPlanner:
                     suggested_sell_ratio=round(suggested_ratio, 2),
                     urgency_score=round(non_negative_score, 2),
                     profit_ratio=round(profit_ratio, 4) if profit_ratio is not None else None,
+                    live_exit_triggered=live_exit_triggered,
+                    live_exit_reason=live_exit_reason if live_exit_triggered else None,
                     reasons=list(dict.fromkeys(reasons))[:6],
                     note=note,
                 )
             )
             total_score += non_negative_score
 
-        scored_actions.sort(key=lambda x: x.urgency_score, reverse=True)
+        # 실주문 청산 조건이 충족된 종목을 맨 앞에, 그 안과 나머지는 참고 점수 순.
+        scored_actions.sort(key=lambda x: (x.live_exit_triggered, x.urgency_score), reverse=True)
         for idx, action in enumerate(scored_actions, start=1):
             action.priority = idx
 
