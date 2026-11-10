@@ -156,6 +156,24 @@ class GoldenCrossStateMachine:
             reason=GoldenCrossTransitionReason.UNKNOWN_STATE_RESET.value,
         )
 
+    def evaluate_exit(
+        self,
+        current: IndicatorSnapshot,
+        entry_price: Decimal | None,
+        entry_date: datetime | None,
+        highest_price: Decimal | None,
+        trailing_stop_activated: bool,
+    ) -> StateTransition:
+        """보유 포지션의 청산 판정(실주문 규칙의 단일 진입점).
+
+        `process(current_state=IN_POSITION)`과 같은 판정이다. 매도 알림·추적 목록 재생
+        (`strategy/live_exit.py`)이 실주문과 같은 규칙을 쓰도록 공개한다. 판정 로직은
+        `_process_in_position` 한 곳에만 둔다.
+        """
+        return self._process_in_position(
+            current, entry_price, entry_date, highest_price, trailing_stop_activated
+        )
+
     def process_price_stop(
         self,
         *,
