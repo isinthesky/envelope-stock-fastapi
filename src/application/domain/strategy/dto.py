@@ -184,7 +184,11 @@ class GoldenCrossRiskConfig(BaseDTO):
     use_stop_loss: bool = Field(default=True, description="손절 사용 여부")
     stop_loss_ratio: float = Field(
         default=-DEFAULT_PEAK_DRAWDOWN_STOP_RATIO,
-        description="보유 중 최고가 대비 손절 비율",
+        description=(
+            "보유 중 최고가 대비 손절 비율. 조정 가능한 설정이 아니다: 어떤 값을 넣어도 "
+            "risk_contract.DEFAULT_PEAK_DRAWDOWN_STOP_RATIO(-0.15)로 고정되며(호환용 필드), "
+            "실주문 판정도 그 상수를 직접 쓴다."
+        ),
         ge=-0.20,
         le=0.0,
     )
@@ -223,7 +227,12 @@ class GoldenCrossRiskConfig(BaseDTO):
 
 
 class MAGapConfig(BaseDTO):
-    """MA 갭 설정 (OPTIMAL_BUY 조건)"""
+    """MA 갭 설정 (OPTIMAL_BUY 조건).
+
+    실주문 상태 머신(GoldenCrossStateMachine)이 이 값을 읽어 진입 이격 범위로 쓴다.
+    기본 0~8%는 strategy_contract.GoldenCrossScanContext 기본값과 같아야 한다
+    (핀 테스트: tests/domain/test_threshold_ssot.py).
+    """
 
     min_gap_ratio: float = Field(
         default=0.0,
@@ -233,7 +242,7 @@ class MAGapConfig(BaseDTO):
     )
     max_gap_ratio: float = Field(
         default=8.0,
-        description="최대 MA 갭 비율 (%, 기존 5에서 완화)",
+        description="최대 MA 갭 비율 (%)",
         ge=5.0,
         le=20.0,
     )

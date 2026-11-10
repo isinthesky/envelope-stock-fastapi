@@ -5,15 +5,18 @@ Golden Cross State Machine - 골든크로스 상태 머신
 상태 전이:
 WAITING_FOR_GC → WAITING_FOR_PULLBACK → READY_TO_BUY → IN_POSITION
 
-진입 조건:
-1. 단기 MA > 장기 MA (골든크로스 발생)
-2. Stoch K < 25 (풀백/과매도)
-3. Stoch K > 20 (회복) 또는 Stoch K > 30 (강한 회복)
+진입 조건 (정본: strategy_contract.GoldenCrossStrategyContract.classify_scan_state):
+1. 단기 MA > 장기 MA 로 올라선 뒤(골든크로스)
+2. Stoch K < oversold_threshold (눌림)
+3. oversold_threshold <= K < 50, K 상승, MA 이격이 ma_gap_config 범위 안 (회복 진입)
 
-청산 조건:
-1. 단기 MA < 장기 MA (데드크로스)
-2. 손절/익절/트레일링 스탑
-3. 최대 보유 기간 초과
+청산 조건 (판정 우선순위, 먼저 걸린 것 하나로 전량):
+1. 손절: 보유 중 최고가 대비 종가 낙폭 >= DEFAULT_PEAK_DRAWDOWN_STOP_RATIO (설정으로 못 바꾸는 고정값)
+2. 데드크로스: 단기 MA <= 장기 MA
+3. 익절 / 트레일링 스탑
+4. 최대 보유 기간 초과
+
+규칙 색인: docs/trading-rules.md
 """
 
 from dataclasses import dataclass
@@ -93,6 +96,7 @@ class GoldenCrossStateMachine:
         self.config = config or GoldenCrossConfigDTO()
         self.stoch_config = self.config.stochastic_config
         self.risk_config = self.config.risk_config
+        self.ma_gap_config = self.config.ma_gap_config
 
     def process(
         self,
@@ -272,6 +276,8 @@ class GoldenCrossStateMachine:
                 recovery_threshold=self.stoch_config.recovery_threshold,
                 strong_recovery_threshold=self.stoch_config.strong_recovery_threshold,
                 require_momentum_turn=self.stoch_config.require_momentum_turn,
+                min_ma_gap=self.ma_gap_config.min_gap_ratio,
+                max_ma_gap=self.ma_gap_config.max_gap_ratio,
             )
         )
 

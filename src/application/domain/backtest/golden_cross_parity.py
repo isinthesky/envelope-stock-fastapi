@@ -13,7 +13,7 @@ Golden Cross Live-Parity Backtest - 라이브 패리티 골든크로스 백테�
     라이브와 구조적으로 동일하도록 만든다.
 
     - 시그널: 실주문 FSM을 그대로 구동 (crossover→pullback→recovery 진입, dead-cross
-      / -7% 손절 / +20% 익절 / 트레일링 / 최대보유 청산)
+      / 최고가 대비 -15% 손절 / +20% 익절 / 트레일링 / 최대보유 청산)
     - 체결/비용: 검증된 `BacktestOrderManager` (거래세/수수료/슬리피지)
     - 성과: `result_builder.build_backtest_result` (엔진과 동일 계산 경로)
 
