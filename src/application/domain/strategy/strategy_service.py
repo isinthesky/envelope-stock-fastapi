@@ -12,7 +12,7 @@ Strategy Service - 전략 관리 서비스
 """
 
 import json
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -62,6 +62,19 @@ from src.application.domain.strategy.dto import (
     StrategyUpdateRequestDTO,
     SymbolStateDTO,
     SymbolStateListDTO,
+)
+from src.application.domain.strategy.live_exit import (
+    CONFIG_SOURCE_DEFAULT,
+    LiveExitResult,
+    evaluate_tracked_position,
+    evaluate_with_stored_state,
+    unavailable,
+)
+from src.application.domain.strategy.live_exit_dto import (
+    cleared_live_exit_columns,
+    live_exit_dto_from_model,
+    live_exit_to_columns,
+    live_exit_to_dto,
 )
 from src.application.domain.strategy.risk_contract import (
     DEFAULT_PEAK_DRAWDOWN_STOP_RATIO,
@@ -868,6 +881,7 @@ class StrategyService:
             sell_reasons=sell_reasons_json,
             analyzed_at=datetime.now(),
             entry_price=dto.entry_price,
+            entry_date=dto.entry_date if dto.analysis_type == "sell" else None,
             highest_price=(
                 Decimal(str(effective_highest)) if effective_highest is not None else None
             ),
@@ -943,8 +957,14 @@ class StrategyService:
         entry_price: Decimal | None = None,
         highest_price: Decimal | None = None,
         note: str | None = None,
+        entry_date: date | None = None,
+        clear_entry_date: bool = False,
     ) -> AnalysisHistoryDTO:
-        """분석 이력 업데이트 (진입가, 메모)"""
+        """분석 이력 업데이트 (진입가, 진입일, 메모)
+
+        진입가·진입일이 바뀌면 저장된 실주문 청산 판정을 지운다(다음 갱신에서 새 입력으로 재생).
+        `clear_entry_date=True`면 진입일을 미상(null)으로 되돌린다.
+        """
         history_repo = self._get_analysis_repo(session)
 
         # 기존 레코드 확인
@@ -973,6 +993,17 @@ class StrategyService:
             await history_repo.raise_highest_price(history_id, peak_candidate, session=session)
         if note is not None:
             update_kwargs["note"] = note
+        if clear_entry_date:
+            update_kwargs["entry_date"] = None
+        elif entry_date is not None:
+            update_kwargs["entry_date"] = entry_date
+        position_changed = (
+            (entry_price is not None and entry_price != getattr(existing, "entry_price", None))
+            or (clear_entry_date and getattr(existing, "entry_date", None) is not None)
+            or (entry_date is not None and entry_date != getattr(existing, "entry_date", None))
+        )
+        if position_changed:
+            update_kwargs.update(cleared_live_exit_columns())
 
         if update_kwargs:
             await history_repo.update_by_id(history_id, session=session, **update_kwargs)
@@ -1336,11 +1367,95 @@ class StrategyService:
                         logger.warning(f"[Refresh] Error: {persist_error_msg}")
                         errors.append(persist_error_msg)
 
+            if analysis_type == "sell":
+                await self._refresh_live_exit_for_symbol(
+                    session, history_repo, db_symbol, symbol, updated_items, errors
+                )
+
         return AnalysisHistoryRefreshResultDTO(
             updated_count=len(updated_items),
             items=updated_items,
             errors=errors,
         )
+
+    # ==================== 실주문 청산 판정 (strategy/live_exit.py) ====================
+
+    async def _load_confirmed_candles(
+        self, session: AsyncSession, symbol: str, entry_date: date | None, now: datetime
+    ):
+        """DB에 저장된 일봉을 진입일 이전 워밍업 구간부터 읽는다.
+
+        공용 로더는 캐시 경로에서 최근 min_candles+50봉만 돌려주므로(재생에 필요한 진입 이전
+        구간이 잘린다) 범위 조회를 쓴다. DB에는 확정 봉만 저장된다(save_candles_bulk 가드).
+        """
+        from src.adapters.database.repositories.ohlcv_repository import OHLCVRepository
+
+        config = GoldenCrossConfigDTO()
+        fetch_days = max(config.lookback_days, int((config.ma_config.long_period + 20) * 1.6))
+        anchor = entry_date or now.date()
+        start = datetime(anchor.year, anchor.month, anchor.day, tzinfo=timezone.utc) - timedelta(
+            days=fetch_days + 30
+        )
+        return await OHLCVRepository(session).get_candles_to_dataframe(
+            symbol=symbol, start_date=start, end_date=now.astimezone(timezone.utc), interval="1d"
+        )
+
+    async def _evaluate_tracked_live_exit(
+        self, session: AsyncSession, symbol: str, row, now: datetime
+    ) -> LiveExitResult:
+        """추적 행 하나를 실주문 청산 규칙으로 판정한다(추적 목록은 항상 기본 설정 기준)."""
+        entry_date = getattr(row, "entry_date", None)
+        try:
+            candles = await self._load_confirmed_candles(session, symbol, entry_date, now)
+            return evaluate_tracked_position(
+                GoldenCrossConfigDTO(),
+                candles,
+                entry_price=row.entry_price,
+                entry_date=entry_date,
+                now=now,
+                config_source=CONFIG_SOURCE_DEFAULT,
+            )
+        except Exception as exc:  # 판정 실패가 참고 분석 저장을 막지 않게 한다
+            return unavailable(f"판정 실패: {exc}")
+
+    async def _refresh_live_exit_for_symbol(
+        self,
+        session: AsyncSession,
+        history_repo,
+        db_symbol: str,
+        symbol: str,
+        updated_items: list[AnalysisHistoryDTO],
+        errors: list[str],
+    ) -> None:
+        """종목의 활성 추적 행 전부를 판정·저장하고 응답 항목에 반영한다.
+
+        참고 분석(analyze_sell_signal)의 성공·실패와 무관하게 실행한다. 같은 종목에 진입가·진입일이
+        다른 활성 행이 여러 개면 행마다 따로 판정한다(참고 분석은 최신 행만 갱신한다).
+        """
+        now = datetime.now(timezone.utc)
+        try:
+            rows = await history_repo.get_active_by_symbol(db_symbol, "sell", session=session)
+        except Exception as exc:
+            errors.append(f"{db_symbol!r}: 실주문 청산 판정 대상 조회 실패: {exc}")
+            return
+        for row in rows:
+            result = await self._evaluate_tracked_live_exit(session, symbol, row, now)
+            try:
+                await history_repo.update_by_id(
+                    row.id, session=session, **live_exit_to_columns(result, now)
+                )
+            except Exception as exc:
+                errors.append(f"{db_symbol!r}: 실주문 청산 판정 저장 실패: {exc}")
+                continue
+            live_dto = live_exit_to_dto(result, now)
+            existing = next((item for item in updated_items if item.id == row.id), None)
+            if existing is not None:
+                existing.live_exit = live_dto
+                existing.entry_date = getattr(row, "entry_date", None)
+                continue
+            refreshed = await history_repo.get_by_id(row.id, session=session)
+            if refreshed is not None:
+                updated_items.append(self._history_to_dto(refreshed))
 
     def _history_to_dto(
         self, model, sell_result: "SellSignalAnalysisDTO | None" = None
@@ -1391,7 +1506,9 @@ class StrategyService:
             "sell_ratio_max": getattr(model, "sell_ratio_max", None),
             "analyzed_at": model.analyzed_at,
             "entry_price": model.entry_price,
+            "entry_date": getattr(model, "entry_date", None),
             "highest_price": getattr(model, "highest_price", None),
+            "live_exit": live_exit_dto_from_model(model),
             "note": model.note,
             "is_active": model.is_active,
             "candle_count": model.candle_count,
@@ -1524,6 +1641,60 @@ class StrategyService:
             "trailing_stop_activated": state.trailing_stop_activated,
             "trailing_stop_distance": trailing_stop_distance,
         }
+
+    @transaction
+    async def evaluate_live_exit_for_symbol(
+        self,
+        session: AsyncSession,
+        symbol: str,
+        strategy_id: int | None = None,
+        entry_price: float | None = None,
+    ):
+        """단일 종목 매도 분석 API용 실주문 청산 판정.
+
+        - strategy_id가 있으면 그 전략의 설정과 **저장된 포지션 상태**(진입가·진입 시각·최고가·
+          트레일링 플래그)로 마지막 확정 봉을 평가한다(엔진 1회 실행과 같은 입력).
+          요청으로 받은 진입가·최고가는 쓰지 않는다.
+        - 없으면 요청의 진입가만으로 기본 설정 기준 평가(진입일을 모르므로 일부 규칙 미평가).
+        """
+        now = datetime.now(timezone.utc)
+        try:
+            candles = await self._load_confirmed_candles(session, symbol, None, now)
+            if strategy_id is None:
+                result = evaluate_tracked_position(
+                    GoldenCrossConfigDTO(),
+                    candles,
+                    entry_price=entry_price,
+                    entry_date=None,
+                    now=now,
+                    config_source=CONFIG_SOURCE_DEFAULT,
+                )
+                return live_exit_to_dto(result, now)
+
+            source = f"strategy:{strategy_id}"
+            state = await self._symbol_state_repo(session).get_by_strategy_and_symbol(
+                strategy_id, symbol, session=session
+            )
+            strategy = await self.strategy_repo.get_by_id(strategy_id, session=session)
+            if state is None or strategy is None:
+                return live_exit_to_dto(
+                    unavailable("전략의 종목 상태 없음", config_source=source), now
+                )
+            config = GoldenCrossConfigDTO(**json.loads(strategy.config_json or "{}"))
+            result = evaluate_with_stored_state(
+                config,
+                candles,
+                in_position=str(state.state) == "IN_POSITION",
+                entry_price=state.entry_price,
+                entry_date=state.entry_date,
+                highest_price=state.highest_price,
+                trailing_stop_activated=bool(state.trailing_stop_activated),
+                now=now,
+                config_source=source,
+            )
+            return live_exit_to_dto(result, now)
+        except Exception as exc:
+            return live_exit_to_dto(unavailable(f"판정 실패: {exc}"), now)
 
     @transaction
     async def get_stock_name_for_sell_signal(

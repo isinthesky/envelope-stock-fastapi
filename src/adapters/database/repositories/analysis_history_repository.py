@@ -198,6 +198,26 @@ class AnalysisHistoryRepository(BaseRepository[AnalysisHistoryModel], Pagination
         """
         return await self.update_by_id(id, session=session, is_active=is_active)
 
+    async def get_active_by_symbol(
+        self,
+        symbol: str,
+        analysis_type: str,
+        session: AsyncSession | None = None,
+    ) -> list[AnalysisHistoryModel]:
+        """종목의 활성 추적 행 전체(진입가·진입일이 다른 포지션을 각각 평가하기 위함)."""
+        db = self._get_session(session)
+        stmt = (
+            select(self.model)
+            .where(
+                self.model.symbol == symbol,
+                self.model.analysis_type == analysis_type,
+                self.model.is_active == True,  # noqa: E712
+            )
+            .order_by(self.model.analyzed_at.desc(), self.model.id.desc())
+        )
+        result = await db.execute(stmt)
+        return list(result.scalars().all())
+
     async def raise_highest_price(
         self,
         id: int,

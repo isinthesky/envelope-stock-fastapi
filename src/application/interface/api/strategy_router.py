@@ -474,6 +474,14 @@ async def analyze_sell_signal(
         trailing_stop_distance=trailing_stop_distance,
     )
 
+    # 실주문 청산 규칙 판정(위 단계·점수는 참고 분석). 전략 포지션이면 저장된 상태를,
+    # 아니면 요청 진입가만 쓴다.
+    result.live_exit = await service.evaluate_live_exit_for_symbol(
+        symbol=symbol,
+        strategy_id=strategy_id,
+        entry_price=None if strategy_id is not None else entry_price,
+    )
+
     # 종목명 조회 및 추가 (DB 우선, API 폴백 - ETF 지원)
     if result.name is None:
         try:
@@ -615,7 +623,7 @@ async def update_analysis_history_active(
     response_model=ResponseDTO[AnalysisHistoryDTO],
     status_code=status.HTTP_200_OK,
     summary="분석 이력 수정",
-    description="분석 이력의 진입가, 메모 등 수정",
+    description="분석 이력의 진입가, 진입일, 메모 등 수정",
 )
 async def update_analysis_history(
     history_id: int,
@@ -629,6 +637,9 @@ async def update_analysis_history(
         entry_price=request.entry_price,
         highest_price=request.highest_price,
         note=request.note,
+        entry_date=request.entry_date,
+        # 미전달(유지)과 명시적 null(지움)을 구분한다
+        clear_entry_date="entry_date" in request.model_fields_set and request.entry_date is None,
     )
     return ResponseDTO.success_response(history, "Analysis history updated successfully")
 

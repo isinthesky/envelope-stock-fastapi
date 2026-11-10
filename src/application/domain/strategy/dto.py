@@ -3,7 +3,7 @@
 Strategy Domain DTO - 전략 관련 데이터 전송 객체
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Literal
@@ -832,6 +832,45 @@ class SellScoreResultDTO(BaseDTO):
     recommended_stage: SellStageEnum = Field(description="점수 기반 권장 Stage")
 
 
+LIVE_EXIT_REASON_NAMES: dict[str, str] = {
+    "stop_loss": "손절 (보유 중 최고가 대비 15% 하락)",
+    "dead_cross": "데드크로스 (단기 MA ≤ 장기 MA)",
+    "take_profit": "익절 (진입가 대비 목표 수익)",
+    "trailing_stop": "트레일링 스탑 (고점 대비 하락)",
+    "max_hold": "최대 보유 기간 초과",
+}
+LIVE_EXIT_STATUS_NAMES: dict[str, str] = {
+    "evaluated": "평가 완료",
+    "partial": "일부 규칙 미평가",
+    "stale": "오래된 봉 기준",
+    "unavailable": "평가 불가",
+}
+
+
+class LiveExitDTO(BaseDTO):
+    """실주문 청산 규칙(GoldenCrossStateMachine)으로 판정한 결과.
+
+    기존 `sell_stage`(점수·단계)는 참고 분석이고, 이 결과가 실주문과 같은 규칙의 판정이다.
+    `triggered`는 "재생 중 청산 조건이 처음 충족된 적이 있다"는 뜻이며 주문·체결을 뜻하지 않는다.
+    """
+
+    status: str = Field(
+        default="unavailable", description="evaluated / partial / stale / unavailable"
+    )
+    status_name: str = Field(default="평가 불가", description="상태 표시 이름")
+    triggered: bool = Field(default=False, description="실주문 청산 조건 충족 여부")
+    reason: str | None = Field(default=None, description="청산 사유 코드")
+    reason_name: str | None = Field(default=None, description="청산 사유 표시 이름")
+    trigger_date: date | None = Field(default=None, description="조건이 처음 충족된 확정 봉 날짜")
+    bar_date: date | None = Field(default=None, description="판정에 쓴 마지막 확정 봉 날짜")
+    bar_close: Decimal | None = Field(default=None, description="판정에 쓴 마지막 확정 봉 종가")
+    unevaluated: list[str] = Field(default_factory=list, description="평가하지 못한 규칙")
+    config_source: str | None = Field(default=None, description="설정 출처 (default/strategy:<id>)")
+    mode: str | None = Field(default=None, description="replay / latest_only / stored_state")
+    note: str | None = Field(default=None, description="부가 설명")
+    evaluated_at: datetime | None = Field(default=None, description="판정 시각")
+
+
 class SellSignalAnalysisDTO(BaseDTO):
     """매도 시그널 분석 결과 DTO"""
 
@@ -923,6 +962,10 @@ class SellSignalAnalysisDTO(BaseDTO):
     )
     score_based_stage: str | None = Field(default=None, description="점수 기반 권장 Stage")
     final_stage: SellStageEnum = Field(default=SellStageEnum.HOLD, description="최종 매도 단계")
+    live_exit: LiveExitDTO | None = Field(
+        default=None,
+        description="실주문 청산 규칙 판정 결과(위 단계·점수는 참고 분석)",
+    )
     final_ratio_min: float = Field(
         default=0.0, description="최종 최소 매도 비율 (0.0~1.0)", ge=0.0, le=1.0
     )
@@ -1067,7 +1110,13 @@ class AnalysisHistoryDTO(BaseDTO):
     # 메타데이터
     analyzed_at: datetime = Field(description="분석 시각")
     entry_price: Decimal | None = Field(default=None, gt=0, description="진입가 (수익률 계산용)")
-    highest_price: Decimal | None = Field(default=None, gt=0, description="보유 중 최고가")
+    entry_date: date | None = Field(default=None, description="진입 거래일")
+    highest_price: Decimal | None = Field(
+        default=None, gt=0, description="보유 중 최고가 (참고 분석 전용)"
+    )
+    live_exit: LiveExitDTO = Field(
+        default_factory=LiveExitDTO, description="실주문 청산 규칙 판정 결과"
+    )
     note: str | None = Field(default=None, description="사용자 메모")
     is_active: bool = Field(description="활성 추적 여부")
     candle_count: int | None = Field(default=None, description="분석에 사용된 캔들 수")
@@ -1128,6 +1177,7 @@ class AnalysisHistoryCreateDTO(BaseDTO):
 
     # 메타데이터 (analyzed_at은 서버에서 자동 설정)
     entry_price: Decimal | None = Field(default=None, gt=0, description="진입가 (수익률 계산용)")
+    entry_date: date | None = Field(default=None, description="진입 거래일")
     highest_price: Decimal | None = Field(default=None, gt=0, description="보유 중 최고가")
     note: str | None = Field(default=None, description="사용자 메모")
     is_active: bool = Field(default=True, description="활성 추적 여부")
@@ -1138,6 +1188,10 @@ class AnalysisHistoryUpdateDTO(BaseDTO):
     """분석 이력 업데이트 요청 DTO"""
 
     entry_price: Decimal | None = Field(default=None, gt=0, description="진입가 (수익률 계산용)")
+    entry_date: date | None = Field(
+        default=None,
+        description="진입 거래일. 요청에 null을 명시하면 지운다(미전달이면 유지)",
+    )
     highest_price: Decimal | None = Field(default=None, gt=0, description="보유 중 최고가")
     note: str | None = Field(default=None, description="사용자 메모")
 
