@@ -20,32 +20,3 @@ def test_build_etf_leader_summary_returns_none_for_non_etf_symbol() -> None:
     summary = NotificationScheduler._build_etf_leader_summary("005930", {})
 
     assert summary is None
-
-
-def test_filter_duplicate_leader_alerts_hides_leaders_when_etf_alert_exists() -> None:
-    pending_sell_alerts = [
-        {"symbol": "270810", "final_stage": "REDUCE_2"},
-        {"symbol": "196170", "final_stage": "REDUCE_2"},
-        {"symbol": "247540", "final_stage": "REDUCE_2"},
-        {"symbol": "329180", "final_stage": "REDUCE_2"},
-    ]
-
-    filtered = NotificationScheduler._filter_duplicate_leader_alerts(pending_sell_alerts)
-
-    symbols = {item["symbol"] for item in filtered}
-    assert "270810" in symbols
-    assert "196170" not in symbols
-    assert "247540" not in symbols
-    assert "329180" in symbols
-
-
-def test_filter_duplicate_leader_alerts_keeps_leaders_when_etf_alert_missing() -> None:
-    pending_sell_alerts = [
-        {"symbol": "196170", "final_stage": "REDUCE_2"},
-        {"symbol": "247540", "final_stage": "REDUCE_2"},
-    ]
-
-    filtered = NotificationScheduler._filter_duplicate_leader_alerts(pending_sell_alerts)
-
-    symbols = {item["symbol"] for item in filtered}
-    assert symbols == {"196170", "247540"}

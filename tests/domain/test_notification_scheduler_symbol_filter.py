@@ -181,9 +181,7 @@ async def test_refresh_external_risk_caches_skips_memo_rows(monkeypatch: pytest.
         "get_kofia_client",
         lambda: SimpleNamespace(refresh_market_credit_cache=_refresh_market_credit_cache),
     )
-    monkeypatch.setattr(
-        scheduler_module, "get_naver_stock_client", lambda: DummyNaverClient()
-    )
+    monkeypatch.setattr(scheduler_module, "get_naver_stock_client", lambda: DummyNaverClient())
 
     result = await scheduler._refresh_external_risk_caches()
 
@@ -236,20 +234,6 @@ def test_extract_candle_warning_symbols_includes_insufficient_data():
 
 class TestEtfLeaderMapWhitespaceNormalization:
     """공백 변형 심볼도 ETF 대장주 맵/요약 조회에 매칭되어야 한다 (R4 회귀)."""
-
-    def test_filter_duplicate_leader_alerts_with_padded_etf_symbol(self):
-        cls = scheduler_module.NotificationScheduler
-        etf_symbol = next(iter(cls.ETF_LEADER_MAP))
-        leaders = cls.ETF_LEADER_MAP[etf_symbol]
-        alerts = [
-            {"symbol": f" {etf_symbol} "},
-            {"symbol": leaders[0]},
-        ]
-
-        result = cls._filter_duplicate_leader_alerts(alerts)
-
-        # 공백 변형 ETF 본체가 맵에 매칭되어 대장주 개별 알림이 숨겨져야 한다
-        assert [a["symbol"] for a in result] == [f" {etf_symbol} "]
 
     def test_build_etf_leader_summary_with_padded_symbol(self):
         cls = scheduler_module.NotificationScheduler

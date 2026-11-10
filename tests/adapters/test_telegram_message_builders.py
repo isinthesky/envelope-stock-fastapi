@@ -24,6 +24,14 @@ class TestBuildSellSignalsSummaryMessage:
             "stoch_k": 88.2,
             "rsi": 76.4,
             "ma_gap_ratio": 8.1,
+            "live_exit_status": "evaluated",
+            "live_exit_reason": "trailing_stop",
+            "live_exit_reason_name": "트레일링 스탑 (고점 대비 하락)",
+            "live_exit_trigger_date": "2026-11-06",
+            "live_exit_bar_date": "2026-11-09",
+            "live_exit_bar_close": 69500.0,
+            "live_exit_mode": "replay",
+            "entry_date": "2026-09-01",
             "sell_phase": "PHASE_5",
             "final_stage": "EXIT_ALL",
             "sell_stage_name": "전량 청산",
@@ -41,43 +49,65 @@ class TestBuildSellSignalsSummaryMessage:
         message = build_sell_signals_summary_message([self._full_stock()], slot_label="09:30")
 
         assert "매도 신호 알림 (09:30)" in message
+        assert "실주문 청산 조건 충족 1개 종목" in message
         assert "삼성전자" in message and "005930" in message
         assert "70,000원" in message
-        assert "단계: 전량 청산" in message
-        assert "수익률: +15.1%" in message
-        assert "진입 60,800원" in message
-        assert "Stoch K 88.2" in message
-        assert "RSI 76.4" in message
+        # 알림의 근거는 실주문 청산 규칙 판정이다
+        assert "청산 사유: 트레일링 스탑 (고점 대비 하락)" in message
+        assert "최초 충족 2026-11-06" in message
+        assert "판정 봉 2026-11-09 종가 69,500원" in message
+        assert "수익률: +15.1% (진입 60,800원, 2026-09-01)" in message
+        # 점수·단계·지표는 참고 정보로만 표시한다
+        assert "참고: 단계 전량 청산 / Stoch K 88.2 / RSI 76.4" in message
         assert f"MA{settings.gc_short_ma_period}/{settings.gc_long_ma_period}갭 +8.1%" in message
-        assert "거래량: 1.70x" in message
+        assert "참고 거래량: 1.70x" in message
         assert "하락 동반 매도 신호" in message
         assert "개인수급 과열" in message
         assert "시장신용 과열(KOSPI)" in message
-        # 권장 액션 한 줄
-        assert "👉 즉시 전량 매도 검토" in message
-        # 강한 매도 신호 이모지
+        assert "👉 실주문 규칙으로는 전량 청산 조건 — 주문 여부는 직접 판단" in message
         assert "🔴" in message
 
-    def test_reduce_stage_shows_partial_sell_action(self):
+    def test_reference_stage_does_not_change_the_recommended_action(self):
+        """참고 단계가 약해도 알림의 결론은 실주문 청산 조건 충족이다."""
         stock = self._full_stock()
         stock.update(
             {"sell_phase": "PHASE_3", "final_stage": "REDUCE_1", "sell_stage_name": "1차 비중 축소"}
         )
         message = build_sell_signals_summary_message([stock])
 
-        assert "단계: 1차 비중 축소" in message
-        assert "👉 보유분 20~30% 매도 검토" in message
-        assert "🟠" in message
+        assert "참고: 단계 1차 비중 축소" in message
+        assert "보유분 20~30% 매도 검토" not in message
+        assert "👉 실주문 규칙으로는 전량 청산 조건" in message
 
     def test_minimal_fields_do_not_crash(self):
         message = build_sell_signals_summary_message(
-            [{"symbol": "000660", "name": "SK하이닉스", "final_stage": "REDUCE_2"}]
+            [{"symbol": "000660", "name": "SK하이닉스", "live_exit_reason": "dead_cross"}]
         )
 
         assert "SK하이닉스" in message
+        assert "청산 사유: dead_cross" in message
         assert "수익률" not in message
-        assert "지표:" not in message
-        assert "👉 보유분 30~40% 매도 권장" in message
+
+    def test_every_triggered_stock_is_listed(self):
+        """충족 종목은 10개를 넘어도 전부 싣는다(전송 단계에서 분할)."""
+        stocks = []
+        for i in range(13):
+            stock = self._full_stock()
+            stock.update({"symbol": f"{i:06d}", "name": f"종목{i:02d}"})
+            stocks.append(stock)
+
+        message = build_sell_signals_summary_message(stocks)
+
+        assert all(f"종목{i:02d}" in message for i in range(13))
+        assert "... 외" not in message
+
+    def test_stale_and_missing_entry_date_are_flagged(self):
+        stock = self._full_stock()
+        stock.update({"live_exit_status": "stale", "live_exit_mode": "latest_only"})
+        message = build_sell_signals_summary_message([stock])
+
+        assert "오래된 봉 기준" in message
+        assert "진입일 미입력(일부 규칙 미평가)" in message
 
     def test_stochastic_reasons_filtered_but_others_kept(self):
         stock = self._full_stock()
@@ -103,13 +133,15 @@ class TestBuildSellSignalsSummaryMessage:
         assert "SK하이닉스: 보유 유지" in message
 
     def test_engine_source_is_disclosed_in_header(self):
-        """매도 알림은 분석 엔진(E2) 출처와 '자동 주문 없음'을 헤더에 고지한다."""
+        """매도 알림은 판정 규칙(E1)·참고 분석(E2) 출처와 '자동 주문 없음'을 헤더에 고지한다."""
         message = build_sell_signals_summary_message([self._full_stock()])
 
+        assert "실주문 청산 규칙(E1)" in message
         assert "분석 엔진 E2" in message
         assert "자동 주문은 나가지 않습니다" in message
         # 고지는 헤더(첫 3줄) 안에 있어야 분할 전송 시에도 항상 보인다
-        assert "분석 엔진 E2" in "\n".join(message.split("\n")[:3])
+        assert "실주문 청산 규칙(E1)" in "\n".join(message.split("\n")[:3])
+        assert "기본 전략 설정과 직전 확정 일봉 기준" in message
 
 
 class TestBuildGoldenCrossRecommendationsMessage:
@@ -278,8 +310,11 @@ class TestBuildNoSellSignalsMessage:
         message = build_no_sell_signals_message(total_tracked=15, slot_label="09:30")
 
         assert "매도 신호 알림 (09:30)" in message
-        assert "오늘은 매도 신호 종목이 없습니다. (추적 15개 종목)" in message
-        assert "👉 전 종목 보유 유지 — 오늘 매도 조치 불필요" in message
+        assert "실주문 청산 조건을 충족한 종목이 없습니다. (추적 15개 종목)" in message
+        assert "기준: 손절(최고가 대비 15%) · 데드크로스 · 익절 · 트레일링 · 최대 보유" in message
+        # 미평가·평가 불가 종목이 있을 수 있으므로 '전 종목 보유 유지'로 단정하지 않는다
+        assert "전 종목 보유 유지" not in message
+        assert "👉 청산 조건 충족 없음 — 미평가·평가 불가 종목은 아래 집계 확인" in message
 
     def test_failed_and_status_sections(self):
         message = build_no_sell_signals_message(
@@ -294,24 +329,22 @@ class TestBuildNoSellSignalsMessage:
         assert "추적 종목 현황" in message
         assert "삼성전자: 보유 유지" in message
 
-    def test_failed_count_changes_hold_all_guidance(self):
-        # 분석 실패 종목이 있으면 '전 종목 보유 유지'로 단정하지 않아야 한다
+    def test_failed_count_changes_guidance(self):
         message = build_no_sell_signals_message(total_tracked=10, failed_count=2)
 
-        assert "👉 분석 성공 종목 기준 매도 신호 없음 — 실패 2종목은 수동 확인 필요" in message
-        assert "전 종목 보유 유지" not in message
+        assert "👉 판정한 종목 기준 충족 없음 — 실패 2종목은 수동 확인 필요" in message
         assert "⚠️ 2개 종목 분석 실패" in message
 
-    def test_zero_failed_count_keeps_hold_all_guidance(self):
+    def test_zero_failed_count_has_no_manual_check_notice(self):
         message = build_no_sell_signals_message(total_tracked=10, failed_count=0)
 
-        assert "👉 전 종목 보유 유지 — 오늘 매도 조치 불필요" in message
         assert "수동 확인 필요" not in message
 
     def test_engine_source_is_disclosed_in_header(self):
-        """매도 신호 없음 알림도 동일하게 분석 엔진(E2) 출처를 헤더에 고지한다."""
+        """충족 없음 알림도 판정 규칙(E1)·참고 분석(E2) 출처를 헤더에 고지한다."""
         message = build_no_sell_signals_message(total_tracked=10)
 
+        assert "실주문 청산 규칙(E1)" in message
         assert "분석 엔진 E2" in message
         assert "자동 주문은 나가지 않습니다" in message
-        assert "분석 엔진 E2" in "\n".join(message.split("\n")[:3])
+        assert "실주문 청산 규칙(E1)" in "\n".join(message.split("\n")[:3])

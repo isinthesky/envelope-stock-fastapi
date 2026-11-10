@@ -213,137 +213,157 @@ def build_golden_cross_recommendations_message(
     return "\n".join(lines)
 
 
+LIVE_EXIT_INFO_LINE = (
+    "ℹ️ 판정: 실주문 청산 규칙(E1)과 같은 규칙 · 참고: 분석 엔진 E2 · 자동 주문은 나가지 않습니다"
+)
+LIVE_EXIT_SCOPE_LINE = (
+    "추적 목록은 기본 전략 설정과 직전 확정 일봉 기준입니다(진입가·진입일은 입력값)"
+)
+
+
+def _sell_alert_block(stock: dict) -> str:
+    """실주문 청산 조건이 충족된 종목 1개의 메시지 블록."""
+    raw_name = str(stock.get("name") or stock.get("symbol") or "")
+    name = html_mod.escape(raw_name)
+    symbol = html_mod.escape(str(stock.get("symbol", "")))
+
+    price = _to_float(stock.get("current_price"))
+    price_part = f" — {price:,.0f}원" if price is not None else ""
+    block_lines: list[str] = [f"🔴 <b>{name}</b> ({symbol}){price_part}"]
+
+    # 실주문 청산 규칙 판정(이 알림의 근거)
+    reason = html_mod.escape(
+        str(stock.get("live_exit_reason_name") or stock.get("live_exit_reason") or "-")
+    )
+    block_lines.append(f"   ├ 청산 사유: {reason}")
+    basis_bits: list[str] = []
+    trigger_date = stock.get("live_exit_trigger_date")
+    if trigger_date:
+        basis_bits.append(f"최초 충족 {trigger_date}")
+    bar_date = stock.get("live_exit_bar_date")
+    bar_close = _to_float(stock.get("live_exit_bar_close"))
+    if bar_date:
+        close_part = f" 종가 {bar_close:,.0f}원" if bar_close is not None else ""
+        basis_bits.append(f"판정 봉 {bar_date}{close_part}")
+    if stock.get("live_exit_status") == "stale":
+        basis_bits.append("⚠️ 오래된 봉 기준")
+    if stock.get("live_exit_mode") == "latest_only":
+        basis_bits.append("진입일 미입력(일부 규칙 미평가)")
+    if basis_bits:
+        block_lines.append("   ├ " + html_mod.escape(" | ".join(basis_bits)))
+
+    profit_ratio = _to_float(stock.get("profit_ratio"))
+    entry_price = _to_float(stock.get("entry_price"))
+    if profit_ratio is not None:
+        profit_part = f"수익률: {profit_ratio:+.1f}%"
+        if entry_price is not None:
+            profit_part += f" (진입 {entry_price:,.0f}원"
+            if stock.get("entry_date"):
+                profit_part += f", {stock.get('entry_date')}"
+            profit_part += ")"
+        block_lines.append("   ├ " + html_mod.escape(profit_part))
+
+    # ── 이하 참고 정보(분석 엔진 E2) ──
+    final_stage_val = str(stock.get("final_stage") or "")
+    stage_name_raw, _ = SELL_STAGE_DISPLAY.get(
+        final_stage_val,
+        (stock.get("sell_stage_name") or final_stage_val or "-", ""),
+    )
+    reference_bits = [f"단계 {html_mod.escape(str(stage_name_raw))}"]
+    stoch_k = _to_float(stock.get("stoch_k"))
+    if stoch_k is not None:
+        reference_bits.append(f"Stoch K {stoch_k:.1f}")
+    rsi = _to_float(stock.get("rsi"))
+    if rsi is not None:
+        reference_bits.append(f"RSI {rsi:.1f}")
+    ma_gap = _to_float(stock.get("ma_gap_ratio"))
+    if ma_gap is not None:
+        reference_bits.append(
+            f"MA{settings.gc_short_ma_period}/{settings.gc_long_ma_period}갭 {ma_gap:+.1f}%"
+        )
+    block_lines.append("   ├ 참고: " + " / ".join(reference_bits))
+
+    volume_ratio = stock.get("volume_ratio")
+    if volume_ratio is not None:
+        try:
+            ratio = float(volume_ratio)
+            volume_note = f"참고 거래량: {ratio:.2f}x (20일 평균 대비)"
+            if stock.get("is_volume_sell_signal"):
+                volume_note += ", 하락 동반 매도 신호"
+            elif stock.get("is_volume_peak"):
+                volume_note += ", 피크 경고"
+            elif stock.get("is_volume_spike"):
+                volume_note += ", 급증"
+
+            upper_name = raw_name.upper().replace(" ", "")
+            if any(keyword in upper_name for keyword in _ETF_KEYWORDS):
+                volume_note += " · ETF라 보조지표로 참고"
+            block_lines.append("   ├ " + html_mod.escape(volume_note))
+        except (TypeError, ValueError):
+            pass
+
+    heat_tags: list[str] = []
+    if stock.get("is_personal_buying_overheated"):
+        heat_tags.append("개인수급 과열")
+    if stock.get("is_market_credit_overheated"):
+        market_credit_label = html_mod.escape(str(stock.get("market_credit_label") or ""))
+        heat_tags.append(f"시장신용 과열({market_credit_label})")
+    if heat_tags:
+        block_lines.append("   ├ ⚠️ 참고: " + " | ".join(heat_tags))
+
+    leader_summary = stock.get("leader_summary")
+    if leader_summary:
+        block_lines.append("   ├ 보조확인(참고 단계): " + html_mod.escape(str(leader_summary)))
+
+    # 참고 사유 (Stochastic/RSI 과매수 문구는 지표 라인과 중복이라 제외)
+    reasons = stock.get("sell_reasons", []) or []
+    filtered_reasons = [
+        r
+        for r in reasons
+        if "Stochastic" not in r
+        and "stochastic" not in r
+        and "RSI 과매수" not in r
+        and "RSI 극단적" not in r
+    ]
+    if filtered_reasons:
+        block_lines.append("   ├ 참고 사유: " + html_mod.escape(", ".join(filtered_reasons[:3])))
+
+    block_lines.append("   └ 👉 실주문 규칙으로는 전량 청산 조건 — 주문 여부는 직접 판단")
+    return "\n".join(block_lines)
+
+
 def build_sell_signals_summary_message(
     stocks: list[dict],
     slot_label: str | None = None,
     status_summary: list[str] | None = None,
 ) -> str:
-    """매도 신호 요약 메시지 생성 (HTML)
+    """실주문 청산 조건 충족 알림 메시지 생성 (HTML)
 
     Args:
-        stocks: 매도 신호 종목 리스트 (notification_scheduler의 pending_sell_alerts)
+        stocks: 실주문 청산 조건이 충족된 종목(notification_scheduler의 pending_sell_alerts).
+            **전부** 싣는다 — 길면 전송 단계에서 분할된다.
         slot_label: 알림 슬롯 라벨 (예: "09:30")
-        status_summary: 추적 종목 현황 요약
+        status_summary: 추적 종목 현황 요약(앞 줄은 전체 집계)
     """
     now = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
     slot_part = f" ({slot_label})" if slot_label else ""
     lines: list[str] = [
         f"🔴 <b>매도 신호 알림{slot_part}</b>",
         f"📅 {now} KST",
-        # 엔진 출처 고지: 15:35 실주문(E1)과 판단 근거가 다르다는 점을 매 알림에 명시한다.
-        # _split_message가 4096자에서 분할하므로 반드시 헤더에 둔다.
-        "ℹ️ 분석 엔진 E2 · 참고용 분석이며 자동 주문은 나가지 않습니다",
-        f"매도 신호 {len(stocks)}개 종목",
+        # 판정 근거 고지. _split_message가 4096자에서 분할하므로 반드시 헤더에 둔다.
+        LIVE_EXIT_INFO_LINE,
+        LIVE_EXIT_SCOPE_LINE,
+        f"실주문 청산 조건 충족 {len(stocks)}개 종목",
         "",
     ]
 
-    for stock in stocks[:10]:  # 최대 10개
-        is_strong = stock.get("sell_phase") == "PHASE_5" or stock.get("final_stage") == "EXIT_ALL"
-        emoji = "🔴" if is_strong else "🟠"
-        raw_name = str(stock.get("name") or stock.get("symbol") or "")
-        name = html_mod.escape(raw_name)
-        symbol = html_mod.escape(str(stock.get("symbol", "")))
-
-        price = _to_float(stock.get("current_price"))
-        price_part = f" — {price:,.0f}원" if price is not None else ""
-
-        # final_stage 기반으로 핵심 권고를 단일 표시 (phase와 혼용 금지)
-        final_stage_val = str(stock.get("final_stage") or "")
-        stage_name_raw, stage_action_raw = SELL_STAGE_DISPLAY.get(
-            final_stage_val,
-            (stock.get("sell_stage_name") or final_stage_val or "-", ""),
-        )
-        stage_name = html_mod.escape(str(stage_name_raw))
-
-        block_lines: list[str] = [f"{emoji} <b>{name}</b> ({symbol}){price_part}"]
-
-        # 단계 + 보유 수익률
-        stage_bits = [f"단계: {stage_name}"]
-        profit_ratio = _to_float(stock.get("profit_ratio"))
-        entry_price = _to_float(stock.get("entry_price"))
-        if profit_ratio is not None:
-            profit_part = f"수익률: {profit_ratio:+.1f}%"
-            if entry_price is not None:
-                profit_part += f" (진입 {entry_price:,.0f}원)"
-            stage_bits.append(profit_part)
-        block_lines.append("   ├ " + " | ".join(stage_bits))
-
-        # 핵심 지표 값
-        indicator_bits: list[str] = []
-        stoch_k = _to_float(stock.get("stoch_k"))
-        if stoch_k is not None:
-            indicator_bits.append(f"Stoch K {stoch_k:.1f}")
-        rsi = _to_float(stock.get("rsi"))
-        if rsi is not None:
-            indicator_bits.append(f"RSI {rsi:.1f}")
-        ma_gap = _to_float(stock.get("ma_gap_ratio"))
-        if ma_gap is not None:
-            indicator_bits.append(
-                f"MA{settings.gc_short_ma_period}/{settings.gc_long_ma_period}갭 {ma_gap:+.1f}%"
-            )
-        if indicator_bits:
-            block_lines.append("   ├ 지표: " + " / ".join(indicator_bits))
-
-        # 거래량
-        volume_ratio = stock.get("volume_ratio")
-        if volume_ratio is not None:
-            try:
-                ratio = float(volume_ratio)
-                volume_note = f"거래량: {ratio:.2f}x (20일 평균 대비)"
-                if stock.get("is_volume_sell_signal"):
-                    volume_note += ", 하락 동반 매도 신호"
-                elif stock.get("is_volume_peak"):
-                    volume_note += ", 피크 경고"
-                elif stock.get("is_volume_spike"):
-                    volume_note += ", 급증"
-
-                upper_name = raw_name.upper().replace(" ", "")
-                if any(keyword in upper_name for keyword in _ETF_KEYWORDS):
-                    volume_note += " · ETF라 보조지표로 참고"
-                block_lines.append("   ├ " + html_mod.escape(volume_note))
-            except (TypeError, ValueError):
-                pass
-
-        # 과열 보조지표
-        heat_tags: list[str] = []
-        if stock.get("is_personal_buying_overheated"):
-            heat_tags.append("개인수급 과열")
-        if stock.get("is_market_credit_overheated"):
-            market_credit_label = html_mod.escape(str(stock.get("market_credit_label") or ""))
-            heat_tags.append(f"시장신용 과열({market_credit_label})")
-        if heat_tags:
-            block_lines.append("   ├ ⚠️ " + " | ".join(heat_tags))
-
-        leader_summary = stock.get("leader_summary")
-        if leader_summary:
-            block_lines.append("   ├ 보조확인: " + html_mod.escape(str(leader_summary)))
-
-        # 매도 사유 (Stochastic/RSI 과매수 문구는 지표 라인과 중복이라 제외)
-        reasons = stock.get("sell_reasons", []) or []
-        filtered_reasons = [
-            r
-            for r in reasons
-            if "Stochastic" not in r
-            and "stochastic" not in r
-            and "RSI 과매수" not in r
-            and "RSI 극단적" not in r
-        ]
-        if filtered_reasons:
-            block_lines.append("   ├ 사유: " + html_mod.escape(", ".join(filtered_reasons[:3])))
-
-        # 권장 액션 한 줄
-        action = stage_action_raw or "차트 확인 후 판단"
-        block_lines.append(f"   └ 👉 {html_mod.escape(str(action))}")
-
-        lines.append("\n".join(block_lines))
-
-    if len(stocks) > 10:
-        lines.append(f"\n... 외 {len(stocks) - 10}개")
+    for stock in stocks:
+        lines.append(_sell_alert_block(stock))
 
     if status_summary:
         lines.append("")
         lines.append("ℹ️ 추적 종목 현황")
-        for item in status_summary[:4]:
+        for item in status_summary[:6]:
             lines.append(f"- {html_mod.escape(str(item))}")
 
     return "\n".join(lines)
@@ -356,27 +376,25 @@ def build_no_sell_signals_message(
     failed_summary: list[str] | None = None,
     status_summary: list[str] | None = None,
 ) -> str:
-    """매도 신호 없음 메시지 생성 (HTML)"""
+    """실주문 청산 조건 충족 종목 없음 메시지 생성 (HTML)"""
     now = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
     slot_part = f" ({slot_label})" if slot_label else ""
 
     lines: list[str] = [
         f"⚪ <b>매도 신호 알림{slot_part}</b>",
         f"📅 {now} KST",
-        # 엔진 출처 고지 (분할 전송 시에도 보이도록 헤더에 둔다)
-        "ℹ️ 분석 엔진 E2 · 참고용 분석이며 자동 주문은 나가지 않습니다",
+        # 판정 근거 고지 (분할 전송 시에도 보이도록 헤더에 둔다)
+        LIVE_EXIT_INFO_LINE,
         "",
-        f"오늘은 매도 신호 종목이 없습니다. (추적 {total_tracked}개 종목)",
-        "기준: PHASE_4/5(매도 권장/강력 매도) 또는 REDUCE_2/EXIT_ALL(강한 매도 단계)",
+        f"실주문 청산 조건을 충족한 종목이 없습니다. (추적 {total_tracked}개 종목)",
+        "기준: 손절(최고가 대비 15%) · 데드크로스 · 익절 · 트레일링 · 최대 보유",
         "",
     ]
     if failed_count:
-        # 분석 실패 종목이 있으면 '전 종목 보유 유지'로 단정하지 않는다
-        lines.append(
-            f"👉 분석 성공 종목 기준 매도 신호 없음 — 실패 {failed_count}종목은 수동 확인 필요"
-        )
+        lines.append(f"👉 판정한 종목 기준 충족 없음 — 실패 {failed_count}종목은 수동 확인 필요")
     else:
-        lines.append("👉 전 종목 보유 유지 — 오늘 매도 조치 불필요")
+        # 미평가·평가 불가 종목이 있을 수 있으므로 '전 종목 보유 유지'로 단정하지 않는다.
+        lines.append("👉 청산 조건 충족 없음 — 미평가·평가 불가 종목은 아래 집계 확인")
 
     if failed_count:
         lines.append("")
@@ -388,7 +406,7 @@ def build_no_sell_signals_message(
     if status_summary:
         lines.append("")
         lines.append("ℹ️ 추적 종목 현황")
-        for item in status_summary[:4]:
+        for item in status_summary[:6]:
             lines.append(f"- {html_mod.escape(str(item))}")
 
     return "\n".join(lines)
