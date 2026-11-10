@@ -137,7 +137,7 @@
 
 | 도메인 | 서비스 | 경로 |
 |--------|--------|------|
-| risk | `SafetyGuard` — 실효 가드는 시장 급락·일 신규 진입 3건, 손실/연속손실·자체 포지션 한도는 사실상 비활성 | (엔진 내부) |
+| risk | `SafetyGuard` — 시장 급락(−2%)·실행당 신규 진입 3건 두 가드만 있다 | (엔진 내부) |
 | backtest | `BacktestService`, `BacktestEngine`, `PortfolioParityEngine`, walk-forward | `/api/v1/backtest/*` (raw DTO 응답) |
 | recommendation | `RecommendationScanService`, `RecommendationRuleSetService`, `RecommendationRuleSetValidationService` | `/api/v1/recommendations/*` |
 | screener | `ValueScreenerService`(Naver) | `/api/v1/screener/*` |
@@ -230,7 +230,7 @@ black src/ tests/ && isort src/ tests/ && mypy src/
 - 전략 실주문 kill-switch `STRATEGY_LIVE_TRADING_ENABLED`(기본 false) — 서버 전체 차단기는 아님(`POST /api/v1/orders` 별도)
 - 시장 국면 게이트, 시장 급락 가드(−2%), 일 신규 진입 3건, 최대 보유 5(전략 config)
 - 중복 주문 가드(`order_no` 존재 시 `CANCELLED` 외 재주문 금지)
-- 리스크 한도의 단일 출처는 `domain/risk/dto.py`(SafetyGuard)와 전략 config(`max_position_count`)다. 미사용이던 `risk_*` 설정 7종은 2026-11-07 제거
+- 리스크 한도의 단일 출처: 신규 매수 횟수·시장 급락은 `domain/risk/dto.py`(SafetyGuard), 최대 보유·종목당 비중은 전략 config(`position.*`). 규칙 색인은 `docs/trading-rules.md`
 
 ---
 

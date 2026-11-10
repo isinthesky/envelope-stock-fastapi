@@ -111,7 +111,7 @@ reports/                # 연구·walk-forward 리포트(api 컨테이너에 마
 | **account** | 계좌 | 잔고(TTTC8434R `output2`) + 주문가능현금(TTTC8908R `ord_psbl_cash`), 포지션 |
 | **market_data / ohlcv** | 시세 / 일봉 캐시 | 현재가·호가·차트 / OHLCV 캐시·워밍업·정리 스케줄러 |
 | **strategy** | 전략 | 골든크로스 엔진·FSM·스케줄러, 매수 스캔·추천, 매도 분석, 알림, 유니버스, 시장 국면 게이트 |
-| **risk** | 리스크 가드 | `SafetyGuard`(실효: 시장 급락 −2%, 일 신규 진입 3건) |
+| **risk** | 리스크 가드 | `SafetyGuard`(시장 급락 −2%, 실행당 신규 진입 3건 — 이 두 가드뿐) |
 | **backtest / recommendation** | 검증 | 백테스트·walk-forward·라이브 패리티 리플레이 / 룰셋·후보·검증 |
 | **screener / access_log / paper_trade** | 부가 | 가치주 스크리닝 / 접근 로그 / 페이퍼 원장(미배선) |
 
