@@ -84,6 +84,7 @@ domain/
 - `golden_cross_engine.py`, `state_machine.py`: 골든크로스 실행/상태 관리. 엔진은 kill-switch(`STRATEGY_LIVE_TRADING_ENABLED`) → 직전 주문 대사 → MA drift 점검 → 레짐 게이트(실주문 fail-closed) → 후보(ETF 모드면 활성 ETF 전체, 보유 종목 먼저·종목코드 순) 처리 순이며, 주문은 기본 장후 시간외 종가(`ORD_DVSN 06`)로 접수해 `PENDING`+`order_no`로 남기고 `reconcile_open_orders`(16:10 job)가 `EXECUTED`/`CANCELLED`로 확정한다
 - `market_regime.py`: 시장 국면(ADX) 게이트 공용 모듈 `build_regime_filter`/`market_regime_ok` — 스캔/알림 fail-open, 실주문 fail-closed
 - `risk_contract.py`: 고점 대비 낙폭 손절 계약(`peak_drawdown_ratio` 등) 공용 함수
+- `live_exit.py` / `live_exit_dto.py`: 추적 포지션에 실주문 청산 규칙을 적용(판정은 `GoldenCrossStateMachine.evaluate_exit` 호출만, 엔진 조회 창으로 진입일부터 재생) — 매도 알림 선별과 추적 목록 주 표시의 근거. `sell_strategy_service.py`의 점수·단계는 참고 분석
 - `public_strategy_service.py` / `public_dto.py`: 공개 포털(`/page`, `/api/v1/public/strategies`) 제한형 스캔·매도분석(쿨다운·전역 락)
 - `analysis_history_validation.py`: 분석 이력 검증
 - `scheduler.py`: 전략 실행 스케줄러(`create_async_scheduler`/`register_cron_job` 공용 팩토리)

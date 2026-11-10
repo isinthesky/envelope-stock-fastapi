@@ -62,7 +62,7 @@ src/application/interface  -> src/application/domain  ->  src/adapters/*
 - **눌림(과매도) 기준**은 `src/settings/trading_constants.py`의 `GC_OVERSOLD_THRESHOLD` 하나다 — 실주문 기본값·스캔·추천·알림·공개 스캔·화면이 모두 참조하므로 리터럴을 새로 쓰지 않는다(핀 테스트 `tests/domain/test_threshold_ssot.py`). 값을 바꾸면 실주문 진입이 바뀌므로 백테스트 재검증이 먼저다.
 - **손절은 설정값이 아니다**: 보유 중 최고가 대비 15%(`strategy/risk_contract.py` `DEFAULT_PEAK_DRAWDOWN_STOP_RATIO`) 고정이며 `risk_config.stop_loss_ratio`는 무엇을 넣어도 −0.15로 정규화되는 호환용 필드다.
 - **MA 이격 범위**는 전략 config `ma_gap_config`를 상태 머신이 읽는다(기본·제공 프리셋 모두 0~8%, 핀 테스트 `tests/domain/test_ma_gap_config_wiring.py`).
-- 실주문 청산(`strategy/state_machine.py`)과 매도 분석·매도 알림(`strategy/sell_strategy_service.py`)은 **서로 다른 규칙**이다 — 통일 설계는 `docs/plans/trading-rules-unification.md`.
+- **매도 알림·추적 목록의 판정은 실주문 청산 규칙이다**: `strategy/live_exit.py`가 `GoldenCrossStateMachine.evaluate_exit`를 호출해 판정하고(판정 로직을 복제하지 않는다), 진입일 다음 확정 봉부터 엔진 조회 창으로 재생한다. 점수·단계(`sell_strategy_service.py`의 `final_stage`)는 **참고 분석**이라 알림 선별에 쓰지 않는다. 추적 행의 최고가·트레일링 상태는 저장하지 않는다(재생으로 구함). 패리티 테스트 `tests/domain/test_live_exit.py`, 경위 `docs/plans/trading-rules-unification.md`.
 
 ## 레이어별 상세 문서
 - `docs/base/CLAUDE.md` (문서 레이어 운영 규칙)
