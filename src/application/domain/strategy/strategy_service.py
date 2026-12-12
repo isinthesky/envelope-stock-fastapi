@@ -182,12 +182,14 @@ class StrategyService:
 
         name = request.name_override or f"{preset.name} ({preset_id})"
 
+        # 골든크로스 설정은 전용 필드로 넘긴다. 범용 `config`(StrategyConfigDTO)로 넘기면
+        # risk_config·stochastic_config가 버려져 기본값으로 저장된다.
         create_request = StrategyCreateRequestDTO(
             name=name,
             description=preset.description,
             strategy_type=preset.strategy_type,
             symbols=symbols,
-            config=preset.config,
+            golden_cross_config=preset.config,
         )
 
         return await self.create_strategy(create_request)
