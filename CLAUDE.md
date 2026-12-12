@@ -61,7 +61,7 @@ src/application/interface  -> src/application/domain  ->  src/adapters/*
 - **규칙 색인**: `docs/trading-rules.md` — 실주문·스캔·알림·매도 분석 규칙과 설정 키를 한곳에서 찾는다. 규칙을 바꾸면 같은 변경에서 이 문서를 고친다.
 - **눌림(과매도) 기준**은 `src/settings/trading_constants.py`의 `GC_OVERSOLD_THRESHOLD` 하나다 — 실주문 기본값·스캔·추천·알림·공개 스캔·화면이 모두 참조하므로 리터럴을 새로 쓰지 않는다(핀 테스트 `tests/domain/test_threshold_ssot.py`). 값을 바꾸면 실주문 진입이 바뀌므로 백테스트 재검증이 먼저다.
 - **손절은 설정값이 아니다**: 보유 중 최고가 대비 15%(`strategy/risk_contract.py` `DEFAULT_PEAK_DRAWDOWN_STOP_RATIO`) 고정이며 `risk_config.stop_loss_ratio`는 무엇을 넣어도 −0.15로 정규화되는 호환용 필드다.
-- **기본 청산은 손절 + 데드크로스 두 가지다**: 고정 익절·트레일링·최대 보유는 `GoldenCrossRiskConfig` 기본값이 꺼짐(`use_take_profit`/`use_trailing_stop`/`use_max_hold`)이고, 이 기본값을 매도 알림·추적 목록이 그대로 쓴다. `use_max_hold` 키가 없는 저장 설정은 켜짐으로 읽히므로 운영 전략 행은 별도 전환이 필요하다. 핀 테스트 `tests/domain/test_exit_peak_stop_only.py`, 근거·전환 절차 `docs/plans/exit-peak-stop-only.md`.
+- **기본 청산은 손절 + 데드크로스 두 가지다**: 고정 익절·트레일링·최대 보유는 `GoldenCrossRiskConfig` 기본값이 꺼짐(`use_take_profit`/`use_trailing_stop`/`use_max_hold`)이고, 이 기본값을 매도 알림·추적 목록이 그대로 쓴다. `use_max_hold` 키가 없는 저장 설정은 켜짐으로 읽히므로, 전략 행의 세 플래그는 DB에 명시한다(운영 id=1은 모두 false — 2026-12-12 확인, 조회는 `docs/trading-rules.md` §9). 핀 테스트 `tests/domain/test_exit_peak_stop_only.py`, 근거·전환 절차 `docs/plans/exit-peak-stop-only.md`.
 - **MA 이격 범위**는 전략 config `ma_gap_config`를 상태 머신이 읽는다(기본·제공 프리셋 모두 0~8%, 핀 테스트 `tests/domain/test_ma_gap_config_wiring.py`).
 - **매도 알림·추적 목록의 판정은 실주문 청산 규칙이다**: `strategy/live_exit.py`가 `GoldenCrossStateMachine.evaluate_exit`를 호출해 판정하고(판정 로직을 복제하지 않는다), 진입일 다음 확정 봉부터 엔진 조회 창으로 재생한다. 점수·단계(`sell_strategy_service.py`의 `final_stage`)는 **참고 분석**이라 알림 선별에 쓰지 않는다. 추적 행의 최고가·트레일링 상태는 저장하지 않는다(재생으로 구함). 패리티 테스트 `tests/domain/test_live_exit.py`, 경위 `docs/plans/trading-rules-unification.md`.
 
