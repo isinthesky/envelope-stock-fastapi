@@ -390,8 +390,9 @@ class GoldenCrossEngine:
                     highest_price=current_snapshot.close,
                 )
 
-            # 트레일링 스탑 활성화 체크
-            if state.entry_price and state.entry_price > 0:
+            # 트레일링 스탑 활성화 체크 — 트레일링을 끈 설정에서는 활성 플래그를 남기지 않는다
+            # (매도 참고 분석이 이 플래그로 EXIT_ALL을 낼 수 있다). 고점 갱신은 손절에 필요해 위에서 계속한다.
+            if config.risk_config.use_trailing_stop and state.entry_price and state.entry_price > 0:
                 pnl_ratio = float((current_snapshot.close - state.entry_price) / state.entry_price)
                 activation_threshold = config.risk_config.trailing_stop_activation
                 if pnl_ratio >= activation_threshold and not state.trailing_stop_activated:

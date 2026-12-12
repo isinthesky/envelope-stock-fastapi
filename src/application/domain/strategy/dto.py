@@ -8,7 +8,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Literal
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from src.application.common.dto import BaseDTO
 from src.application.domain.strategy.risk_contract import DEFAULT_PEAK_DRAWDOWN_STOP_RATIO
@@ -178,7 +178,12 @@ class DynamicSellThresholdConfig(BaseDTO):
 
 
 class GoldenCrossRiskConfig(BaseDTO):
-    """골든크로스 리스크 관리 설정"""
+    """골든크로스 리스크 관리 설정
+
+    기본 청산 규칙(2026-12-12~): 보유 중 최고가 대비 −15% 손절 + 데드크로스 두 가지뿐이다.
+    고정 익절·트레일링·최대 보유는 기본 꺼짐이며 플래그로 켤 수 있다(값 필드는 켰을 때만 쓴다).
+    근거: docs/plans/exit-peak-stop-only.md. 이전 규칙은 ``legacy_exit_rules()``.
+    """
 
     # 손절/익절
     use_stop_loss: bool = Field(default=True, description="손절 사용 여부")
@@ -192,11 +197,11 @@ class GoldenCrossRiskConfig(BaseDTO):
         ge=-0.20,
         le=0.0,
     )
-    use_take_profit: bool = Field(default=True, description="익절 사용 여부")
+    use_take_profit: bool = Field(default=False, description="고정 익절 사용 여부(기본 꺼짐)")
     take_profit_ratio: float = Field(default=0.20, description="익절 비율", ge=0.05, le=0.50)
 
     # 트레일링 스탑
-    use_trailing_stop: bool = Field(default=True, description="트레일링 스탑 사용")
+    use_trailing_stop: bool = Field(default=False, description="트레일링 스탑 사용(기본 꺼짐)")
     trailing_stop_activation: float = Field(
         default=0.15, description="활성화 수익률", ge=0.05, le=0.30
     )
@@ -209,6 +214,12 @@ class GoldenCrossRiskConfig(BaseDTO):
     atr_trailing_multiplier: float = Field(default=2.0, ge=0.5, le=5.0)
 
     # 보유 기간
+    use_max_hold: bool = Field(
+        default=False,
+        description=(
+            "최대 보유 기간 청산 사용(기본 꺼짐). 이 키가 없는 저장 설정은 이전 의미(켜짐)로 읽는다"
+        ),
+    )
     max_hold_days: int = Field(default=60, description="최대 보유 기간 (일)", ge=10, le=180)
 
     # 동적 매도 임계값 설정
@@ -219,11 +230,36 @@ class GoldenCrossRiskConfig(BaseDTO):
 
     model_config = ConfigDict(validate_assignment=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_max_hold_on_by_default(cls, data: object) -> object:
+        """`use_max_hold` 도입 전 저장 설정(키 없음)은 최대 보유가 항상 켜져 있었다.
+
+        `max_hold_days`는 있고 `use_max_hold`가 없는 입력은 이전 의미 그대로 켜진 것으로 읽는다.
+        (`use_take_profit`/`use_trailing_stop`은 저장 설정에 명시돼 있어 별도 처리가 필요 없다.)
+        """
+        if isinstance(data, dict) and "max_hold_days" in data and "use_max_hold" not in data:
+            return {**data, "use_max_hold": True}
+        return data
+
     @field_validator("stop_loss_ratio", mode="before")
     @classmethod
     def normalize_peak_stop_ratio(cls, value: float) -> float:
         _ = value
         return -DEFAULT_PEAK_DRAWDOWN_STOP_RATIO
+
+    @classmethod
+    def legacy_exit_rules(cls, **overrides: object) -> "GoldenCrossRiskConfig":
+        """2026-12-12 이전 기본 청산 규칙(익절 +20%, 트레일링 +15%/7%, 최대 보유 60일).
+
+        연구 스크립트의 과거 기준선 재현과 호환성 테스트에 쓴다.
+        """
+        base: dict[str, object] = {
+            "use_take_profit": True,
+            "use_trailing_stop": True,
+            "use_max_hold": True,
+        }
+        return cls.model_validate({**base, **overrides})
 
 
 class MAGapConfig(BaseDTO):

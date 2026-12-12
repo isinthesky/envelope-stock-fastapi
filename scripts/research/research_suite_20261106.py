@@ -70,6 +70,7 @@ from src.application.domain.backtest.walk_forward_windows import (
 from src.application.domain.strategy.dto import (
     GoldenCrossConfigDTO,
     GoldenCrossMAConfig,
+    GoldenCrossRiskConfig,
     MAGapConfig,
     StochasticConfig,
 )
@@ -311,6 +312,8 @@ def gc_config(oversold: float, recovery: float, max_gap: float) -> GoldenCrossCo
             oversold_threshold=oversold, recovery_threshold=recovery, require_momentum_turn=False
         ),
         ma_gap_config=MAGapConfig(min_gap_ratio=0.0, max_gap_ratio=max_gap),
+        # 2026-11-06 연구 당시 청산 규칙(익절·트레일링·60일). 2026-12-12 기본값 변경 후에도 재현되도록 명시.
+        risk_config=GoldenCrossRiskConfig.legacy_exit_rules(),
     )
 
 

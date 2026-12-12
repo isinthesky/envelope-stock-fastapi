@@ -13,8 +13,9 @@ WAITING_FOR_GC → WAITING_FOR_PULLBACK → READY_TO_BUY → IN_POSITION
 청산 조건 (판정 우선순위, 먼저 걸린 것 하나로 전량):
 1. 손절: 보유 중 최고가 대비 종가 낙폭 >= DEFAULT_PEAK_DRAWDOWN_STOP_RATIO (설정으로 못 바꾸는 고정값)
 2. 데드크로스: 단기 MA <= 장기 MA
-3. 익절 / 트레일링 스탑
-4. 최대 보유 기간 초과
+3. 익절 / 트레일링 스탑 (기본 꺼짐, `use_take_profit`/`use_trailing_stop`)
+4. 최대 보유 기간 초과 (기본 꺼짐, `use_max_hold`)
+기본 설정에서는 1·2만 작동한다(2026-12-12~, docs/plans/exit-peak-stop-only.md).
 
 규칙 색인: docs/trading-rules.md
 """
@@ -327,12 +328,12 @@ class GoldenCrossStateMachine:
         """
         포지션 보유 상태 처리
 
-        청산 조건:
-        1. 데드크로스 (단기 MA < 장기 MA)
-        2. 손절
-        3. 익절
-        4. 트레일링 스탑
-        5. 최대 보유 기간 초과
+        청산 조건 (이 순서로 평가):
+        1. 손절 (최고가 대비 −15%, ATR 손절은 옵션)
+        2. 데드크로스 (단기 MA <= 장기 MA)
+        3. 익절 (use_take_profit, 기본 꺼짐)
+        4. 트레일링 스탑 (use_trailing_stop, 기본 꺼짐)
+        5. 최대 보유 기간 초과 (use_max_hold, 기본 꺼짐)
         """
         # 1. 가격 기반 손절은 지표와 무관하게 최우선 평가한다.
         price_stop = self.process_price_stop(
@@ -409,8 +410,8 @@ class GoldenCrossStateMachine:
                     reason=GoldenCrossRiskExitReason.TRAILING_STOP.value,
                 )
 
-        # 5. 최대 보유 기간 체크
-        if entry_date:
+        # 5. 최대 보유 기간 체크 (기본 꺼짐)
+        if self.risk_config.use_max_hold and entry_date:
             days_held = (current.timestamp - entry_date).days
             if days_held >= self.risk_config.max_hold_days:
                 return StateTransition(

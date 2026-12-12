@@ -33,7 +33,11 @@ class StrategyPresets:
         """
         return GoldenCrossConfigDTO(
             ma_config=GoldenCrossMAConfig(short_period=55, long_period=165),
+            # 이 예제 프리셋은 익절·트레일링·최대 보유를 쓰는 과거 규칙을 유지한다(기본값은 꺼짐).
             risk_config={
+                "use_take_profit": True,
+                "use_trailing_stop": True,
+                "use_max_hold": True,
                 "stop_loss_ratio": -DEFAULT_PEAK_DRAWDOWN_STOP_RATIO,
                 "take_profit_ratio": 0.10,
             },
@@ -50,7 +54,11 @@ class StrategyPresets:
         """
         return GoldenCrossConfigDTO(
             ma_config=GoldenCrossMAConfig(short_period=20, long_period=60),
+            # 이 예제 프리셋은 익절·트레일링·최대 보유를 쓰는 과거 규칙을 유지한다(기본값은 꺼짐).
             risk_config={
+                "use_take_profit": True,
+                "use_trailing_stop": True,
+                "use_max_hold": True,
                 "stop_loss_ratio": -DEFAULT_PEAK_DRAWDOWN_STOP_RATIO,
                 "take_profit_ratio": 0.07,
             },
@@ -67,7 +75,11 @@ class StrategyPresets:
         """
         return GoldenCrossConfigDTO(
             ma_config=GoldenCrossMAConfig(short_period=60, long_period=200),
+            # 이 예제 프리셋은 익절·트레일링·최대 보유를 쓰는 과거 규칙을 유지한다(기본값은 꺼짐).
             risk_config={
+                "use_take_profit": True,
+                "use_trailing_stop": True,
+                "use_max_hold": True,
                 "stop_loss_ratio": -DEFAULT_PEAK_DRAWDOWN_STOP_RATIO,
                 "take_profit_ratio": 0.15,
             },

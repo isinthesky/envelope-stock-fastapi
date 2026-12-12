@@ -221,7 +221,8 @@ def _enabled_rules(config: GoldenCrossConfigDTO) -> list[str]:
         rules.append(RULE_TAKE_PROFIT)
     if risk.use_trailing_stop or risk.use_atr_trailing_stop:
         rules.append(RULE_TRAILING_STOP)
-    rules.append(RULE_MAX_HOLD)
+    if risk.use_max_hold:
+        rules.append(RULE_MAX_HOLD)
     return rules
 
 

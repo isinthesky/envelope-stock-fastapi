@@ -89,6 +89,8 @@ def _candidate(
             ),
             # ma_gap 단위는 퍼센트(%): min ge=-5..10, max ge=5..20
             ma_gap_config=MAGapConfig(min_gap_ratio=0.0, max_gap_ratio=max_gap),
+            # 이 그리드가 만들어질 때의 청산 규칙(익절·트레일링·60일)을 명시해 과거 결과를 재현한다.
+            risk_config=GoldenCrossRiskConfig.legacy_exit_rules(),
         ),
         regime_filter=regime_filter,
     )
@@ -115,7 +117,11 @@ def build_candidates(
 
 def build_exit_ablation_candidates() -> list[WalkForwardCandidate]:
     """E1 winner-capping 규칙을 한 번에 하나씩 제거한 사전 정의 후보군."""
-    base = GoldenCrossConfigDTO(ma_config=GoldenCrossMAConfig(short_period=55, long_period=165))
+    # 기준선은 2026-12-12 이전 청산 규칙(익절·트레일링·60일). 각 후보가 그중 하나씩 제거한다.
+    base = GoldenCrossConfigDTO(
+        ma_config=GoldenCrossMAConfig(short_period=55, long_period=165),
+        risk_config=GoldenCrossRiskConfig.legacy_exit_rules(),
+    )
     return [
         WalkForwardCandidate("exit_baseline", base),
         WalkForwardCandidate(

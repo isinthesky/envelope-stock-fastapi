@@ -381,3 +381,61 @@ async def test_duplicate_guard_allows_retry_when_never_placed():
         new_state=SymbolState.IN_POSITION.value,
     )
     assert duplicate is None
+
+
+def _in_position_state() -> SimpleNamespace:
+    # 진입 80, 저장 최고가 90 → 오늘 종가(100~102)는 +25% 이상, 새 고점
+    return SimpleNamespace(
+        state=SymbolState.IN_POSITION.value,
+        gc_date=None,
+        pullback_date=None,
+        entry_price=Decimal(80),
+        entry_date=datetime(2024, 1, 1),
+        highest_price=Decimal(90),
+        trailing_stop_activated=False,
+    )
+
+
+async def _run_live_hold(monkeypatch: pytest.MonkeyPatch, config: GoldenCrossConfigDTO):
+    engine = GoldenCrossEngine(session=SimpleNamespace(), kis_client=SimpleNamespace())
+    state_repo = _RecordingSymbolStateRepo(state=_in_position_state())
+    engine.symbol_state_repo = state_repo
+    engine.signal_repo = _FailingSignalRepo()
+    engine._fetch_ohlcv = AsyncMock(return_value=_sample_ohlcv())
+    monkeypatch.setattr(
+        "src.application.domain.strategy.golden_cross_engine.TechnicalIndicators.prepare_golden_cross_indicators",
+        _add_indicators,
+    )
+    await engine._process_symbol(
+        strategy=SimpleNamespace(id=1),
+        symbol="005930",
+        config=config,
+        state_machine=_FakeStateMachine(
+            StateTransition(new_state=SymbolState.IN_POSITION, signal=Signal.HOLD)
+        ),
+        safety_guard=SimpleNamespace(),
+        dry_run=False,
+    )
+    return state_repo
+
+
+@pytest.mark.asyncio
+async def test_live_hold_updates_peak_but_not_trailing_flag_when_trailing_off(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """트레일링을 끈 기본 설정: 손절용 고점은 갱신하고 트레일링 활성 플래그는 남기지 않는다."""
+    assert _TEST_CONFIG.risk_config.use_trailing_stop is False
+    state_repo = await _run_live_hold(monkeypatch, _TEST_CONFIG)
+    assert state_repo.update_highest_price_calls == 1
+    assert state_repo.activate_trailing_stop_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_live_hold_activates_trailing_flag_when_trailing_on(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    config = _TEST_CONFIG.model_copy(deep=True)
+    config.risk_config.use_trailing_stop = True
+    state_repo = await _run_live_hold(monkeypatch, config)
+    assert state_repo.update_highest_price_calls == 1
+    assert state_repo.activate_trailing_stop_calls == 1

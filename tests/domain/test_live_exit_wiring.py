@@ -174,8 +174,11 @@ async def test_refresh_replays_from_entry_date_and_evaluates_every_active_row(
 
     assert (latest.live_exit_mode, latest.live_exit_status) == ("replay", "evaluated")
     assert latest.live_exit_triggered is False
-    # 진입가만 있는 행: 종가 151.8은 진입가 60 대비 +153% → 익절 규칙 충족
-    assert (older.live_exit_mode, older.live_exit_reason) == ("latest_only", "take_profit")
+    # 진입가만 있는 행: 종가 151.8은 진입가 60 대비 +153%. 기본 규칙에 고정 익절이 없으므로
+    # (2026-12-12~) 청산되지 않고, 고점 이력이 없어 손절만 미평가로 남는다.
+    assert (older.live_exit_mode, older.live_exit_triggered) == ("latest_only", False)
+    assert older.live_exit_status == "partial"
+    assert json.loads(older.live_exit_unevaluated) == ["stop_loss(진입 후 고점 이력 없음)"]
     assert {item.id for item in result.items} == {1, 2}
     service._load_confirmed_candles.assert_any_await(
         session, "005930", entry_day, service._load_confirmed_candles.await_args_list[0].args[3]

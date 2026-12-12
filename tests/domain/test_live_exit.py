@@ -16,7 +16,10 @@ import pytest
 from src.adapters.database.models.strategy_symbol_state import SymbolState
 from src.application.common.indicators import TechnicalIndicators
 from src.application.domain.strategy import live_exit
-from src.application.domain.strategy.dto import GoldenCrossConfigDTO
+from src.application.domain.strategy.dto import (
+    GoldenCrossConfigDTO,
+    GoldenCrossRiskConfig,
+)
 from src.application.domain.strategy.live_exit import (
     evaluate_tracked_position,
     evaluate_with_stored_state,
@@ -31,11 +34,15 @@ KST = timezone(timedelta(hours=9))
 
 
 def _config(**risk) -> GoldenCrossConfigDTO:
-    """작은 기간 설정: 조회 창 200달력일, 최소 30봉, 창 상한 80봉."""
+    """작은 기간 설정: 조회 창 200달력일, 최소 30봉, 창 상한 80봉.
+
+    이 파일은 재생·미평가 보고 동작을 검증하므로 규칙 5개가 모두 켜진 이전 청산 규칙을 쓴다.
+    기본 청산 규칙(손절+데드크로스)은 tests/domain/test_exit_peak_stop_only.py 가 고정한다.
+    """
     return GoldenCrossConfigDTO(
         ma_config={"short_period": 5, "long_period": 20},
         stochastic_config={"k_period": 5, "d_period": 2},
-        risk_config=risk,
+        risk_config=GoldenCrossRiskConfig.legacy_exit_rules(**risk),
         lookback_days=200,
     )
 
