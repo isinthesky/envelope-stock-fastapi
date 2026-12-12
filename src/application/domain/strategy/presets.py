@@ -9,7 +9,6 @@ config는 코드에서 관리하며 유저에게 노출하지 않는다.
 from dataclasses import dataclass, field
 
 from src.application.domain.strategy.dto import GoldenCrossConfigDTO
-from src.application.domain.strategy.risk_contract import DEFAULT_PEAK_DRAWDOWN_STOP_RATIO
 
 
 @dataclass(frozen=True)
@@ -31,7 +30,10 @@ STRATEGY_PRESETS: dict[str, StrategyPreset] = {
     "gc_standard": StrategyPreset(
         preset_id="gc_standard",
         name="골든크로스 기본형",
-        description="골든크로스(config MA 단기/장기) + Stochastic 과매도 매수. 기본 설정으로 안정적인 중기 추세추종.",
+        description=(
+            "골든크로스(config MA 단기/장기) + Stochastic 과매도 매수. "
+            "청산은 최고가 대비 −15% 손절과 데드크로스뿐(고정 익절·트레일링·보유기한 없음)."
+        ),
         strategy_type="golden_cross",
         config=GoldenCrossConfigDTO(),
         tags=["골든크로스", "중기", "추세추종"],
@@ -40,7 +42,7 @@ STRATEGY_PRESETS: dict[str, StrategyPreset] = {
     "gc_aggressive": StrategyPreset(
         preset_id="gc_aggressive",
         name="골든크로스 공격형",
-        description="넓은 MA갭 허용, 높은 익절 비율. 변동성이 큰 종목에 적합.",
+        description="완화된 눌림 기준, 높은 익절 비율. 변동성이 큰 종목에 적합.",
         strategy_type="golden_cross",
         config=GoldenCrossConfigDTO(
             stochastic_config={
@@ -54,17 +56,13 @@ STRATEGY_PRESETS: dict[str, StrategyPreset] = {
             },
             risk_config={
                 "use_stop_loss": True,
-                "stop_loss_ratio": -DEFAULT_PEAK_DRAWDOWN_STOP_RATIO,
                 "use_take_profit": True,
                 "take_profit_ratio": 0.30,
                 "use_trailing_stop": True,
                 "trailing_stop_activation": 0.20,
                 "trailing_stop_distance": 0.10,
+                "use_max_hold": True,
                 "max_hold_days": 90,
-            },
-            ma_gap_config={
-                "min_gap_ratio": 0.0,
-                "max_gap_ratio": 12.0,
             },
             position={
                 "allocation_ratio": 0.15,
@@ -77,7 +75,7 @@ STRATEGY_PRESETS: dict[str, StrategyPreset] = {
     "gc_conservative": StrategyPreset(
         preset_id="gc_conservative",
         name="골든크로스 보수형",
-        description="좁은 MA갭, 모멘텀 전환 필수. 안전한 진입을 선호하는 투자자용.",
+        description="엄격한 눌림 기준, 모멘텀 전환 필수. 안전한 진입을 선호하는 투자자용.",
         strategy_type="golden_cross",
         config=GoldenCrossConfigDTO(
             stochastic_config={
@@ -91,17 +89,13 @@ STRATEGY_PRESETS: dict[str, StrategyPreset] = {
             },
             risk_config={
                 "use_stop_loss": True,
-                "stop_loss_ratio": -DEFAULT_PEAK_DRAWDOWN_STOP_RATIO,
                 "use_take_profit": True,
                 "take_profit_ratio": 0.15,
                 "use_trailing_stop": True,
                 "trailing_stop_activation": 0.10,
                 "trailing_stop_distance": 0.05,
+                "use_max_hold": True,
                 "max_hold_days": 40,
-            },
-            ma_gap_config={
-                "min_gap_ratio": 0.0,
-                "max_gap_ratio": 5.0,
             },
             position={
                 "allocation_ratio": 0.08,

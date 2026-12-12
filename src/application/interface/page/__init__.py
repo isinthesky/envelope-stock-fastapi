@@ -11,6 +11,9 @@ from src.application.interface.page.access_logs_page_router import (
 from src.application.interface.page.account_page_router import (
     router as account_page_router,
 )
+from src.application.interface.page.admin_login_page_router import (
+    router as admin_login_page_router,
+)
 from src.application.interface.page.auth_page_router import router as auth_page_router
 from src.application.interface.page.backtest_page_router import (
     router as backtest_page_router,
@@ -19,7 +22,6 @@ from src.application.interface.page.main_page_router import router as main_page_
 from src.application.interface.page.market_data_page_router import (
     router as market_data_page_router,
 )
-from src.application.interface.page.ohlcv_page_router import router as ohlcv_page_router
 from src.application.interface.page.order_page_router import router as order_page_router
 from src.application.interface.page.ops_page_router import router as ops_page_router
 from src.application.interface.page.public_strategy_page_router import (
@@ -51,6 +53,7 @@ from src.application.interface.page.websocket_page_router import (
 # /mypage/* 관리자 페이지 라우터 (nav bar 포함)
 mypage_routers = [
     main_page_router,
+    admin_login_page_router,
     auth_page_router,
     account_page_router,
     market_data_page_router,
@@ -65,7 +68,6 @@ mypage_routers = [
     backtest_page_router,
     research_page_router,
     websocket_page_router,
-    ohlcv_page_router,
     access_logs_page_router,
 ]
 
@@ -79,6 +81,7 @@ page_routers = mypage_routers + public_page_routers
 
 __all__ = [
     "main_page_router",
+    "admin_login_page_router",
     "auth_page_router",
     "account_page_router",
     "market_data_page_router",
@@ -92,7 +95,6 @@ __all__ = [
     "backtest_page_router",
     "research_page_router",
     "websocket_page_router",
-    "ohlcv_page_router",
     "access_logs_page_router",
     "public_strategy_page_router",
     "mypage_routers",

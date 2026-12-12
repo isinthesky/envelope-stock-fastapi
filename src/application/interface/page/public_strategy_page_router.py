@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from src.settings.config import settings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -31,6 +32,7 @@ def _strategy_context() -> dict:
         "static_version": settings.app_version,
         "gc_short_ma": settings.gc_short_ma_period,
         "gc_long_ma": settings.gc_long_ma_period,
+        "gc_oversold_threshold": GC_OVERSOLD_THRESHOLD,
         # [regime] 진입 국면 게이트 현재값(상태 배지용, 읽기전용)
         "gc_regime_filter_enabled": settings.gc_regime_filter_enabled,
         "gc_regime_mode": settings.gc_regime_mode,

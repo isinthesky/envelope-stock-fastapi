@@ -410,8 +410,9 @@ const renderPortfolioCashPlan = (data) => {
               </div>
               <div class="cash-plan-action-meta">
                 ${profitText}
-                <span class="stage-badge ${stageClass}" style="font-size: 11px; padding: 4px 8px;">${getStageDisplayName(stage)}</span>
-                <span class="recommendation-badge recommendation-CONSIDER_SELL" style="font-size: 11px; padding: 4px 8px;">권장 ${ratioText}</span>
+                ${action.live_exit_triggered ? `<span class="stage-badge stage-EXIT_ALL" style="font-size: 11px; padding: 4px 8px;">실주문 청산 조건 충족</span>` : ''}
+                <span class="stage-badge ${stageClass}" style="font-size: 11px; padding: 4px 8px;" title="참고 분석(점수·단계)">참고 ${getStageDisplayName(stage)}</span>
+                <span class="recommendation-badge recommendation-CONSIDER_SELL" style="font-size: 11px; padding: 4px 8px;" title="참고 분석 기준 권장 비중">참고 권장 ${ratioText}</span>
               </div>
             </div>
             ${action.note ? `<div class="cash-plan-note">${escapeHtml(action.note)}</div>` : ''}
@@ -618,6 +619,7 @@ const saveToHistory = async (data) => {
       is_strong_uptrend: data.is_strong_uptrend,
       overbought_sell_blocked: data.overbought_sell_blocked,
       entry_price: data.entry_price,
+      entry_date: document.getElementById("entry_date_input")?.value || null,
       highest_price: data.highest_price,
       is_active: true
     };
@@ -1322,13 +1324,39 @@ const loadWalkForwardReport = async () => {
   }
 };
 
+// 실주문 청산 규칙 판정(live_exit) 배지. 단계(sell_stage)는 참고 분석이고 이것이 실주문과 같은 규칙의 판정이다.
+const liveExitBadge = (live) => {
+  if (!live || !live.status) {
+    return '<span class="stage-badge" style="font-size: 11px; padding: 4px 8px; background: #e2e8f0; color: #475569;">평가 불가</span>';
+  }
+  const detail = [];
+  if (live.bar_date) detail.push(`판정 봉 ${live.bar_date}`);
+  if (live.trigger_date) detail.push(`최초 충족 ${live.trigger_date}`);
+  if (Array.isArray(live.unevaluated) && live.unevaluated.length) detail.push(`미평가: ${live.unevaluated.join(', ')}`);
+  if (live.note) detail.push(live.note);
+  if (live.config_source === 'default') detail.push('기본 전략 설정 기준');
+  const title = escapeHtml(detail.join(' | '));
+  if (live.triggered) {
+    const stale = live.status === 'stale' ? ' ⚠️' : '';
+    return `<span class="stage-badge stage-EXIT_ALL" style="font-size: 11px; padding: 4px 8px;" title="${title}">청산 조건 충족: ${escapeHtml(live.reason_name || live.reason || '')}${stale}</span>`;
+  }
+  const palette = {
+    evaluated: ['#dcfce7', '#166534', '미충족'],
+    partial: ['#fef9c3', '#854d0e', '미충족 (일부 미평가)'],
+    stale: ['#ffedd5', '#9a3412', '오래된 봉 기준'],
+    unavailable: ['#e2e8f0', '#475569', '평가 불가']
+  };
+  const [bg, fg, label] = palette[live.status] || palette.unavailable;
+  return `<span class="stage-badge" style="font-size: 11px; padding: 4px 8px; background: ${bg}; color: ${fg};" title="${title}">${label}</span>`;
+};
+
 const renderHistoryTable = () => {
   const tbody = document.getElementById("history_body");
   if (!tbody) return;
 
   try {
     if (!Array.isArray(analysisHistory) || analysisHistory.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: #94a3b8;">분석 기록이 없습니다</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; color: #94a3b8;">분석 기록이 없습니다</td></tr>';
       return;
     }
 
@@ -1339,7 +1367,8 @@ const renderHistoryTable = () => {
       const activeClass = item.is_active ? 'active' : 'inactive';
       const selectedClass = item.id === selectedHistoryId ? 'selected' : '';
 
-      const entryPriceBadge = item.entry_price ? `<span class="entry-price-badge">진입가: ${formatNumber(item.entry_price)}</span>` : '';
+      const entryDateText = item.entry_date ? ` · ${escapeHtml(item.entry_date)}` : ' · 진입일 미입력';
+      const entryPriceBadge = item.entry_price ? `<span class="entry-price-badge">진입가: ${formatNumber(item.entry_price)}${entryDateText}</span>` : '';
       const stageName = getStageDisplayName(displayStage).replace(' 비중 축소', '').replace('보유 유지', '보유');
       const rsiDisplay = item.rsi !== null && item.rsi !== undefined ? Number(item.rsi).toFixed(1) : '-';
 
@@ -1351,7 +1380,8 @@ const renderHistoryTable = () => {
         <td><strong>${escapeHtml(item.symbol)}</strong>${entryPriceBadge}</td>
         <td>${escapeHtml(item.name || '-')}</td>
         <td>${formatNumber(item.current_price)}</td>
-        <td><span class="stage-badge ${stageClass}" style="font-size: 11px; padding: 4px 8px;">${stageName}</span></td>
+        <td>${liveExitBadge(item.live_exit)}</td>
+        <td><span class="stage-badge ${stageClass}" style="font-size: 11px; padding: 4px 8px;" title="참고 분석(점수·단계)">${stageName}</span></td>
         <td>${rsiDisplay}</td>
         <td>${formatTime(item.analyzed_at)}</td>
         <td>
@@ -1362,7 +1392,7 @@ const renderHistoryTable = () => {
     }).join('');
   } catch (e) {
     console.error('renderHistoryTable failed:', e, analysisHistory);
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: #ef4444;">추적 종목 렌더링 실패</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; color: #ef4444;">추적 종목 렌더링 실패</td></tr>';
   }
 };
 
@@ -1435,6 +1465,7 @@ const openEditModal = (id, event) => {
   document.getElementById("edit_symbol_display").value = `${item.symbol} - ${item.name || ''}`;
   document.getElementById("edit_current_price").value = formatNumber(item.current_price);
   document.getElementById("edit_entry_price").value = item.entry_price || '';
+  document.getElementById("edit_entry_date").value = item.entry_date || '';
   document.getElementById("edit_note").value = item.note || '';
   document.getElementById("modal_title").textContent = `${item.symbol} 수정`;
 
@@ -1451,10 +1482,14 @@ const saveHistoryEdit = async () => {
   const entryPrice = document.getElementById("edit_entry_price").value;
   const note = document.getElementById("edit_note").value;
 
+  const entryDate = document.getElementById("edit_entry_date").value;
+
   const payload = {};
   if (entryPrice) {
     payload.entry_price = parseFloat(entryPrice);
   }
+  // 진입일은 비우면 명시적 null로 보내 지운다(미전달은 '유지'로 처리된다).
+  payload.entry_date = entryDate || null;
   if (note !== null) {
     payload.note = note || null;
   }

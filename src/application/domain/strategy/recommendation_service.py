@@ -17,10 +17,12 @@ from src.application.domain.strategy.dto import (
     IndustrySummaryDTO,
 )
 from src.application.domain.strategy.strategy_contract import (
+    DEFAULT_GOLDEN_CROSS_PULLBACK,
     GOLDEN_CROSS_SCAN_STATE_ORDER,
     GoldenCrossScanState,
 )
 from src.settings.config import settings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 
 class RecommendationScorer:
@@ -126,11 +128,12 @@ class RecommendationScorer:
         elif stock.ma_gap_ratio > 12:
             filter_reasons.append(f"MA 갭 과대 ({stock.ma_gap_ratio:.1f}%)")
 
-        if stock.stoch_k >= 30 and stock.stoch_k > stock.stoch_d:
+        strong_recovery = DEFAULT_GOLDEN_CROSS_PULLBACK.strong_recovery_threshold
+        if stock.stoch_k >= strong_recovery and stock.stoch_k > stock.stoch_d:
             score += 10.0
             reasons.append(f"Stoch 회복 우위 (K={stock.stoch_k:.1f} > D={stock.stoch_d:.1f})")
-        elif stock.stoch_k < 30:
-            reasons.append(f"과매도 관찰 구간 (K={stock.stoch_k:.1f})")
+        elif stock.stoch_k < strong_recovery:
+            reasons.append(f"강한 회복 기준 미만 (K={stock.stoch_k:.1f} < {strong_recovery:.0f})")
 
         financial_status = stock.financial_filter_status
         if financial_status == "PASS":
@@ -162,7 +165,7 @@ class RecommendationService:
         self,
         *,
         market: str | None = None,
-        stoch_threshold: float = 30.0,
+        stoch_threshold: float = GC_OVERSOLD_THRESHOLD,
         gc_only: bool = True,
         include_etf: bool = True,
         limit: int = 1000,

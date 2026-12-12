@@ -147,7 +147,12 @@ def deflated_sharpe_ratio(
     Args:
         returns: 선택된 전략의 OOS 일별 수익(per-period Sharpe/적률 계산용)
         trial_sharpes: 모든 시도(후보×fold)의 per-period Sharpe(SR0 분산 추정용)
-        n_trials: 시도 수(기본 len(trial_sharpes))
+        n_trials: 시도 수(기본 len(trial_sharpes)). ⚠️ 이번 실행의 후보×fold가 아니라
+            **누적 연구 시도 수**(과거 그리드/ablation 포함)를 넣어야 선택편향이 제대로
+            보정된다. 과소 입력 시 DSR이 과대평가된다.
+
+    Sharpe 기준: per-period(일별), rf=0. 연환산 비교는 ×√252
+    (`PerformanceMetrics.calculate_daily_sharpe_ratio(..., risk_free_rate=0.0)`과 동일).
     """
     stats = sharpe_stats(returns)
     n = n_trials if n_trials is not None else len(trial_sharpes)
@@ -218,24 +223,6 @@ class BootstrapCI:
     low: float
     high: float
     n_boot: int
-
-
-def bootstrap_mean_ci(
-    returns: list[float],
-    n_boot: int = 2000,
-    ci: float = 0.95,
-    seed: int = 12345,
-) -> BootstrapCI:
-    """일별 수익 평균의 부트스트랩 신뢰구간(단순 재표집)."""
-    r = np.asarray([x for x in returns if x == x], dtype=float)
-    if r.size < 2:
-        return BootstrapCI(0.0, 0.0, 0.0, 0)
-    rng = np.random.default_rng(seed)
-    idx = rng.integers(0, r.size, size=(n_boot, r.size))
-    boot_means = r[idx].mean(axis=1)
-    lo = float(np.quantile(boot_means, (1.0 - ci) / 2.0))
-    hi = float(np.quantile(boot_means, 1.0 - (1.0 - ci) / 2.0))
-    return BootstrapCI(point=float(r.mean()), low=lo, high=hi, n_boot=n_boot)
 
 
 def bootstrap_sharpe_ci(

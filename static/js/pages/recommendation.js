@@ -217,7 +217,10 @@
     setLoadingRow('#candidate_rows', 10, '추천 후보 스캔 중입니다.');
     try {
       const params = new URLSearchParams({
-        stoch_threshold: String(num(valueOf('#rec_stoch_threshold'), 30)),
+        // 기본값은 서버가 주입한다(settings/trading_constants.GC_OVERSOLD_THRESHOLD)
+        stoch_threshold: String(
+          num(valueOf('#rec_stoch_threshold'), Number(document.querySelector('#rec_stoch_threshold').dataset.default))
+        ),
         gc_only: String(checked('#rec_gc_only')),
         include_etf: String(checked('#rec_include_etf')),
         limit: String(limit),

@@ -9,8 +9,8 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from src.adapters.external.websocket.kis_websocket import get_kis_websocket
 from src.adapters.external.telegram import get_telegram_notifier
+from src.adapters.external.websocket.kis_websocket import get_kis_websocket
 from src.application.common.dependencies import (
     AdminAccessDep,
     DatabaseSession,
@@ -268,13 +268,13 @@ async def ops_summary(
             "active_count": len(active_strategies),
             "items": [
                 {
-                    "strategy_id": item.strategy_id,
+                    "strategy_id": item.id,
                     "name": item.name,
                     "status": item.status,
                     "symbols": item.symbols[:5],
-                    "last_executed_at": item.last_executed_at.isoformat()
-                    if item.last_executed_at
-                    else None,
+                    "last_executed_at": (
+                        item.last_executed_at.isoformat() if item.last_executed_at else None
+                    ),
                     "success_rate": item.success_rate,
                 }
                 for item in strategies.strategies[:5]
@@ -310,6 +310,8 @@ async def ops_summary(
                         getattr(item, "final_stage", None) or item.sell_stage,
                     ),
                     "sell_stage": getattr(item.sell_stage, "value", item.sell_stage),
+                    # 실주문 청산 규칙 판정(위 단계는 참고 분석)
+                    "live_exit": item.live_exit.model_dump(mode="json"),
                     "entry_price": _to_float(item.entry_price),
                     "current_price": _to_float(item.current_price),
                     "is_active": item.is_active,

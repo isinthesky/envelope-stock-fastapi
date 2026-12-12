@@ -487,7 +487,9 @@ const scanGoldenCross = async (forceRefresh = false) => {
   document.getElementById("scan_output").textContent = "골든크로스 스캔 중... (OHLCV 데이터 조회 및 지표 계산)";
 
   try {
-    const stochThreshold = document.getElementById("stoch_threshold").value || 30;
+    const stochInput = document.getElementById("stoch_threshold");
+    // 기본값은 서버가 주입한다(settings/trading_constants.GC_OVERSOLD_THRESHOLD)
+    const stochThreshold = stochInput.value || stochInput.dataset.default;
     const gcOnly = document.getElementById("gc_only").checked;
     const includeEtf = true; // always include ETF
 

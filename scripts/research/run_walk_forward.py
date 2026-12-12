@@ -7,7 +7,11 @@ P1에서 DB에 적재된 실 OHLCV(98종목)를 backfill 없이 읽어, 검증�
 ⚠️ 런타임 전용: Postgres 접속이 필요하므로 컨테이너에서 실행한다. **KIS API는
 호출하지 않는다**(DB 캐시만 읽음 → 토큰 발급 없음).
 
-  docker compose exec api uv run python scripts/run_walk_forward.py
+  # DB만 읽는 연구 스크립트: compose 네트워크의 일회성 컨테이너에서 실행(api 컨테이너 안 `uv run`은 /app/.venv 쓰기 권한 때문에 실패)
+  docker run --rm --network kis-strategy-alert-server_kis-network -v "$PWD":/work -w /work \
+    -e PYTHONPATH=/work -e UV_PROJECT_ENVIRONMENT=/tmp/kis-test-venv \
+    -e DATABASE_URL="$(docker exec kis-strategy-alert-server printenv DATABASE_URL)" \
+    kis-strategy-alert-server-api uv run python scripts/research/run_walk_forward.py --output-dir /work/reports
 
 옵션:
   --coverage    included 종목을 읽을 P1 커버리지 JSON(기본: reports/ 최신)
@@ -17,7 +21,9 @@ P1에서 DB에 적재된 실 OHLCV(98종목)를 backfill 없이 읽어, 검증�
   --train/--test/--step/--embargo  롤링 창(거래일 수, 기본 504/126/126/5)
   --max-positions   동시 보유 상한(기본 5)
   --alloc           신규 포지션당 현금비율(기본: config 값)
-  --no-tax          매도세 미적용(국내 주식형 ETF 실제 면제 반영)
+  --no-tax          매도세 미적용(ETF 면제는 기본 자동 반영되므로 개별주까지 끌 때만)
+  --output-dir      리포트 출력 디렉터리(기본: 저장소 reports/)
+  --n-trials        DSR 누적 연구 시도 수(미지정 시 이번 실행 시도 수 + 경고)
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -82,6 +89,8 @@ def _candidate(
             ),
             # ma_gap 단위는 퍼센트(%): min ge=-5..10, max ge=5..20
             ma_gap_config=MAGapConfig(min_gap_ratio=0.0, max_gap_ratio=max_gap),
+            # 이 그리드가 만들어질 때의 청산 규칙(익절·트레일링·60일)을 명시해 과거 결과를 재현한다.
+            risk_config=GoldenCrossRiskConfig.legacy_exit_rules(),
         ),
         regime_filter=regime_filter,
     )
@@ -108,7 +117,11 @@ def build_candidates(
 
 def build_exit_ablation_candidates() -> list[WalkForwardCandidate]:
     """E1 winner-capping 규칙을 한 번에 하나씩 제거한 사전 정의 후보군."""
-    base = GoldenCrossConfigDTO(ma_config=GoldenCrossMAConfig(short_period=55, long_period=165))
+    # 기준선은 2026-12-12 이전 청산 규칙(익절·트레일링·60일). 각 후보가 그중 하나씩 제거한다.
+    base = GoldenCrossConfigDTO(
+        ma_config=GoldenCrossMAConfig(short_period=55, long_period=165),
+        risk_config=GoldenCrossRiskConfig.legacy_exit_rules(),
+    )
     return [
         WalkForwardCandidate("exit_baseline", base),
         WalkForwardCandidate(
@@ -212,37 +225,41 @@ async def _load_panels(
     return panels, bench_df
 
 
-def _benchmark_oos_metrics(bench_df, trading_days, windows) -> tuple[float | None, float | None]:
-    """OOS 창(union)에서 벤치 buy&hold 수익%와 약세장 MDD%를 산출한다(G3/G4 근거).
+def _benchmark_oos_metrics(bench_df, report) -> tuple[float | None, float | None]:
+    """전략이 **실제로 평가된** OOS 날짜에서 벤치 수익%와 약세장 MDD%를 산출한다(G3/G4 근거).
 
-    - buy&hold 수익: OOS 첫 거래일 종가 → 마지막 거래일 종가.
-    - 약세장 MDD: 벤치 자체 국면 라벨로 OOS 일별수익을 분해한 bear MDD.
-    두 값 모두 전략 OOS와 동일 날짜집합·동일 국면라벨을 써 apples-to-apples 비교.
+    - 수익: 러너가 같은 날짜집합으로 복리 누적한 `report.benchmark_oos_return_pct`.
+    - 약세장 MDD: 같은 날짜들의 벤치 일수익을 벤치 국면 라벨로 분해한 bear MDD.
+    이전에는 요청한 모든 창의 union(편입 종목이 없어 건너뛴 fold 기간 포함)을 써서 전략과 기간이 달랐다.
     """
-    # OOS 날짜집합(fold test 창 union ∩ 거래일)
-    oos_dates = sorted(
-        {d for d in trading_days if any(w.test_start <= d <= w.test_end for w in windows)}
-    )
+    oos_dates = sorted({ts.date() if hasattr(ts, "date") else ts for ts, _ in report.oos_dated_returns})
     if len(oos_dates) < 2:
         return None, None
-    close_by_date = {
-        ts.date(): (ts, float(c)) for ts, c in zip(bench_df["timestamp"], bench_df["close"])
-    }
-    oos_dates = [d for d in oos_dates if d in close_by_date]
-    if len(oos_dates) < 2:
-        return None, None
+    bench = bench_df.sort_values("timestamp")
+    bench_ts = list(bench["timestamp"])
+    bench_close = [float(c) for c in bench["close"]]
+    index = {ts.date(): i for i, ts in enumerate(bench_ts)}
 
-    first_c = close_by_date[oos_dates[0]][1]
-    last_c = close_by_date[oos_dates[-1]][1]
-    oos_return_pct = (last_c / first_c - 1.0) * 100.0 if first_c > 0 else None
+    oos_return_pct = report.benchmark_oos_return_pct
 
-    # 벤치 일별수익(연속 OOS 거래일 기준) → 국면 분해 → bear MDD
+    # 평가된 OOS 날짜마다 벤치의 직전 거래일 대비 수익(건너뛴 fold·공백 구간을 한 번에 잇지 않음)
     pairs: list[tuple] = []
-    for i in range(1, len(oos_dates)):
-        prev_c = close_by_date[oos_dates[i - 1]][1]
-        cur_ts, cur_c = close_by_date[oos_dates[i]]
-        if prev_c > 0:
-            pairs.append((cur_ts, cur_c / prev_c - 1.0))
+    for d in oos_dates:
+        i = index.get(d)
+        prev_c = bench_close[i - 1] if i else None
+        cur_c = bench_close[i] if i is not None else None
+        if (
+            i is None
+            or i == 0
+            or prev_c is None
+            or cur_c is None
+            or not (math.isfinite(prev_c) and math.isfinite(cur_c))
+            or prev_c <= 0
+            or cur_c <= 0
+        ):
+            # 비교 기간이 불완전하면 판정하지 않는다(부분 날짜로 G4를 내지 않음 → NA)
+            return oos_return_pct, None
+        pairs.append((bench_ts[i], cur_c / prev_c - 1.0))
     bear_mdd = None
     if pairs:
         regimes = classify_regimes(bench_df, long_ma=200)
@@ -258,6 +275,11 @@ def _resolve_symbols(args) -> list[str]:
     cov_path = Path(args.coverage) if args.coverage else _latest_coverage()
     data = json.loads(cov_path.read_text(encoding="utf-8"))
     return list(data["included_symbols"])
+
+
+def _output_dir(args) -> Path:
+    """리포트 출력 디렉터리(기본: 저장소 reports/ — 기존 동작). 커버리지 입력 탐색은 무관."""
+    return Path(args.output_dir) if getattr(args, "output_dir", None) else REPORTS_DIR
 
 
 def _latest_coverage() -> Path:
@@ -328,26 +350,28 @@ async def run(args) -> None:
         selection_metric="sharpe_ratio",
         benchmark=bench_df,  # 국면 분해 활성화
         regime_long_ma=200,
+        n_trials=args.n_trials,
+        measure_slippage_sensitivity=not args.no_cost_sensitivity,
     )
     print(f"[wf] running {len(candidates)} candidates × {len(windows)} folds …", flush=True)
     report = runner.run(panels, trading_days, windows)
 
-    # ── P5 Go/No-Go 게이트: 벤치 OOS 수익·약세장 MDD를 채워 판정
-    bench_oos_ret, bench_bear_mdd = _benchmark_oos_metrics(bench_df, trading_days, windows)
+    # ── P5 Go/No-Go 게이트: 평가 날짜 정렬 벤치 수익·약세장 MDD + G7 비용 민감도(러너 측정)
+    bench_oos_ret, bench_bear_mdd = _benchmark_oos_metrics(bench_df, report)
     gate_inputs = gate_inputs_from_report(
         report,
         benchmark_oos_return_pct=bench_oos_ret,
         benchmark_bear_mdd=bench_bear_mdd,
-        slippage_2x_positive=None,  # 비용 민감도는 별도 실행 필요 → NA(미측정)
     )
     gate_result = evaluate_gates(gate_inputs)
     # 게이트 판정을 리포트 상단(headline 다음)에 삽입
     report_md = report.markdown + "\n" + gate_result.markdown()
 
-    REPORTS_DIR.mkdir(exist_ok=True)
+    out_dir = _output_dir(args)
+    out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    md_path = REPORTS_DIR / f"walk_forward_{stamp}.md"
-    json_path = REPORTS_DIR / f"walk_forward_{stamp}.json"
+    md_path = out_dir / f"walk_forward_{stamp}.md"
+    json_path = out_dir / f"walk_forward_{stamp}.json"
     md_path.write_text(report_md, encoding="utf-8")
     json_path.write_text(
         json.dumps(
@@ -372,6 +396,8 @@ async def run(args) -> None:
                 "use_tax": not args.no_tax,
                 "oos": report.oos,
                 "stats": report.stats,
+                "spec": report.spec,
+                "cost_sensitivity": report.cost_sensitivity,
                 "gate": {
                     "verdict": gate_result.verdict,
                     "reason": gate_result.reason,
@@ -392,6 +418,8 @@ async def run(args) -> None:
                         "eligible": f.eligible_symbols,
                         "excluded": f.excluded_symbols,
                         "selected": f.selected_label,
+                        "selected_hash": f.selected_hash,
+                        "selected_spec_hash": f.selected_spec_hash,
                         "train_metrics": f.train,
                         "test_metrics": f.test,
                     }
@@ -468,7 +496,6 @@ async def run_regime_ab(args) -> None:
         max_positions=args.max_positions, allocation_ratio=args.alloc
     )
     backtest_config = BacktestConfigDTO(execution_timing="same_close", use_tax=not args.no_tax)
-    bench_oos_ret, bench_bear_mdd = _benchmark_oos_metrics(bench_df, trading_days, windows)
 
     results: list[dict] = []
     for name, filt in REGIME_VARIANTS.items():
@@ -480,14 +507,16 @@ async def run_regime_ab(args) -> None:
             selection_metric="sharpe_ratio",
             benchmark=bench_df,
             regime_long_ma=200,
+            n_trials=args.n_trials,
+            measure_slippage_sensitivity=not args.no_cost_sensitivity,
         )
         print(f"[wf-ab] variant={name} ({filt.describe() if filt else 'no-filter'}) …", flush=True)
         report = runner.run(panels, trading_days, windows)
+        bench_oos_ret, bench_bear_mdd = _benchmark_oos_metrics(bench_df, report)
         gate_inputs = gate_inputs_from_report(
             report,
             benchmark_oos_return_pct=bench_oos_ret,
             benchmark_bear_mdd=bench_bear_mdd,
-            slippage_2x_positive=None,
         )
         gate = evaluate_gates(gate_inputs)
         o, st = report.oos, report.stats
@@ -511,8 +540,17 @@ async def run_regime_ab(args) -> None:
                 "trades": trades,
                 "stats": {
                     k: st.get(k)
-                    for k in ("deflated_sharpe", "pbo", "oos_sharpe_ci_low", "oos_sharpe_ci_high")
+                    for k in (
+                        "deflated_sharpe",
+                        "pbo",
+                        "oos_sharpe_ci_low",
+                        "oos_sharpe_ci_high",
+                        "n_trials",
+                        "n_trials_source",
+                    )
                 },
+                "spec": report.spec,
+                "cost_sensitivity": report.cost_sensitivity,
                 "regime": regime,
                 "gate": {
                     "verdict": gate.verdict,
@@ -567,10 +605,11 @@ async def run_regime_ab(args) -> None:
         "> 무필터(none) 대비 개선 여부로 필터 효용을 판단하라. 개선 시에만 라이브 적용 검토.",
     ]
 
-    REPORTS_DIR.mkdir(exist_ok=True)
+    out_dir = _output_dir(args)
+    out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    md_path = REPORTS_DIR / f"walk_forward_regime_ab_{stamp}.md"
-    json_path = REPORTS_DIR / f"walk_forward_regime_ab_{stamp}.json"
+    md_path = out_dir / f"walk_forward_regime_ab_{stamp}.md"
+    json_path = out_dir / f"walk_forward_regime_ab_{stamp}.json"
     md_path.write_text("\n".join(md) + "\n", encoding="utf-8")
     json_path.write_text(
         json.dumps(
@@ -644,6 +683,7 @@ async def run_sector_cap_ab(args) -> None:
             ),
             backtest_config=backtest_config,
             benchmark=bench_df,
+            n_trials=args.n_trials,
         ).run(panels, trading_days, windows)
         results.append({"variant": label, "cap": cap, "oos": report.oos, "stats": report.stats})
 
@@ -660,10 +700,11 @@ async def run_sector_cap_ab(args) -> None:
             ),
         },
     }
-    REPORTS_DIR.mkdir(exist_ok=True)
+    out_dir = _output_dir(args)
+    out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    json_path = REPORTS_DIR / f"walk_forward_sector_cap_ab_{stamp}.json"
-    md_path = REPORTS_DIR / f"walk_forward_sector_cap_ab_{stamp}.md"
+    json_path = out_dir / f"walk_forward_sector_cap_ab_{stamp}.json"
+    md_path = out_dir / f"walk_forward_sector_cap_ab_{stamp}.md"
     json_path.write_text(json.dumps(comparison, ensure_ascii=False, indent=2), encoding="utf-8")
     md_path.write_text(
         "# Walk-Forward Sector Cap A/B\n\n"
@@ -715,6 +756,24 @@ def main() -> None:
         help="symbol->sector JSON 파일. 섹터 캡 활성화 시 필수",
     )
     ap.add_argument("--no-tax", action="store_true")
+    ap.add_argument(
+        "--no-cost-sensitivity",
+        action="store_true",
+        help="G7 비용 민감도(선택 후보 OOS를 슬리피지 2배로 재실행) 측정 생략 → G7=NA(INCOMPLETE)",
+    )
+    ap.add_argument(
+        "--output-dir",
+        type=str,
+        default=None,
+        help="리포트(md/json) 출력 디렉터리. 기본: 저장소 reports/ (기존 동작)",
+    )
+    ap.add_argument(
+        "--n-trials",
+        type=int,
+        default=None,
+        help="DSR용 누적 연구 시도 수(과거 그리드/ablation/A-B 포함). 연구자가 반드시 "
+        "지정해야 함 — 미지정 시 이번 실행 시도 수만 쓰고 리포트에 경고를 남긴다",
+    )
     ap.add_argument(
         "--regime-ab",
         action="store_true",

@@ -127,6 +127,8 @@ def _make_history_repo(active_symbols: list[str], models_by_raw: dict):
         update_by_id=AsyncMock(return_value=None),
         raise_highest_price=AsyncMock(side_effect=raise_highest_price),
         get_by_id=AsyncMock(side_effect=lambda history_id, *a, **k: models_by_id.get(history_id)),
+        # 실주문 청산 판정 배선은 tests/domain/test_live_exit_wiring.py에서 따로 검증한다
+        get_active_by_symbol=AsyncMock(return_value=[]),
     )
 
 

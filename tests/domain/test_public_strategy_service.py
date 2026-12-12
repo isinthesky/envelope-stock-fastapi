@@ -753,7 +753,7 @@ async def test_scan_uses_fixed_server_policy(monkeypatch: pytest.MonkeyPatch) ->
     assert strategy.calls == [
         {
             "market": "KOSPI",
-            "stoch_threshold": 30.0,
+            "stoch_threshold": 25.0,
             "gc_only": True,
             "include_etf": True,
             "limit": settings.public_strategy_scan_limit,

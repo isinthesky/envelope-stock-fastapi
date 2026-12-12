@@ -5,11 +5,21 @@ Analysis History Model - 분석 결과 이력 모델
 매수/매도 전략 분석 결과를 저장하고 추적합니다.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, Numeric, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.adapters.database.connection import Base
@@ -125,6 +135,45 @@ class AnalysisHistoryModel(Base, BaseModel):
 
     highest_price: Mapped[Decimal | None] = mapped_column(
         Numeric(18, 2), nullable=True, comment="보유 중 최고가 (고점 대비 손절 계산용)"
+    )
+
+    # ==================== 실주문 청산 판정 (strategy/live_exit.py) ====================
+    # 최고가·트레일링 상태는 저장하지 않는다. 진입일부터 확정 봉을 재생해 매번 구한다.
+    entry_date: Mapped[date | None] = mapped_column(
+        Date, nullable=True, comment="진입 거래일 (실주문 청산 규칙 재생 시작점)"
+    )
+    live_exit_status: Mapped[str | None] = mapped_column(
+        String(16), nullable=True, comment="실주문 청산 판정 상태"
+    )
+    live_exit_triggered: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, comment="실주문 청산 조건 충족 여부"
+    )
+    live_exit_reason: Mapped[str | None] = mapped_column(
+        String(32), nullable=True, comment="실주문 청산 사유"
+    )
+    live_exit_trigger_date: Mapped[date | None] = mapped_column(
+        Date, nullable=True, comment="청산 조건이 처음 충족된 확정 봉 날짜"
+    )
+    live_exit_bar_date: Mapped[date | None] = mapped_column(
+        Date, nullable=True, comment="판정에 쓴 마지막 확정 봉 날짜"
+    )
+    live_exit_bar_close: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 2), nullable=True, comment="판정에 쓴 마지막 확정 봉 종가"
+    )
+    live_exit_unevaluated: Mapped[str | None] = mapped_column(
+        Text, nullable=True, comment="평가하지 못한 규칙 (JSON 배열)"
+    )
+    live_exit_config_source: Mapped[str | None] = mapped_column(
+        String(32), nullable=True, comment="판정에 쓴 전략 설정 출처"
+    )
+    live_exit_mode: Mapped[str | None] = mapped_column(
+        String(16), nullable=True, comment="판정 방식 (replay/latest_only/stored_state)"
+    )
+    live_exit_note: Mapped[str | None] = mapped_column(
+        String(200), nullable=True, comment="판정 부가 설명"
+    )
+    live_exit_evaluated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, comment="실주문 청산 판정 시각"
     )
 
     note: Mapped[str | None] = mapped_column(Text, nullable=True, comment="사용자 메모")

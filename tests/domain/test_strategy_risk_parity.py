@@ -126,6 +126,8 @@ async def test_backtest_trailing_stop_exit_reason_matches_live_after_activation(
     check_date = datetime(2024, 1, 2)
     live_config = GoldenCrossConfigDTO()
     live_config.risk_config.use_take_profit = False
+    # 기본 꺼짐(2026-12-12~) → 이전 엔진과의 호환성 비교용으로 켠다
+    live_config.risk_config.use_trailing_stop = True
     live_config.risk_config.trailing_stop_activation = 0.15
     live_config.risk_config.trailing_stop_distance = 0.07
     live_transition = GoldenCrossStateMachine(live_config).process(
@@ -185,6 +187,8 @@ async def test_backtest_exit_reason_matches_live_for_stop_loss_and_take_profit(
     # Given: live and backtest configs share the same stop/take-profit threshold.
     live_config = GoldenCrossConfigDTO()
     live_config.risk_config.stop_loss_ratio = -0.15
+    # 기본 꺼짐(2026-12-12~) → 이전 엔진과의 호환성 비교용으로 켠다
+    live_config.risk_config.use_take_profit = True
     live_config.risk_config.take_profit_ratio = 0.20
     live_transition = GoldenCrossStateMachine(live_config).process(
         current=_snapshot(datetime(2024, 1, 2), current_price),
@@ -219,6 +223,8 @@ async def test_backtest_max_hold_exit_reason_matches_live_state_machine():
     live_config.risk_config.use_stop_loss = False
     live_config.risk_config.use_take_profit = False
     live_config.risk_config.use_trailing_stop = False
+    # 기본 꺼짐(2026-12-12~) → 이전 엔진과의 호환성 비교용으로 켠다
+    live_config.risk_config.use_max_hold = True
     live_config.risk_config.max_hold_days = 10
     check_date = datetime(2024, 1, 11)
     live_transition = GoldenCrossStateMachine(live_config).process(

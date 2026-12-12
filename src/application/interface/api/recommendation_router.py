@@ -22,6 +22,7 @@ from src.application.domain.recommendation.recommendation_scan_service import (
 )
 from src.application.domain.recommendation.rule_set_service import RecommendationRuleSetService
 from src.application.interface.api.backtest_router import get_backtest_service
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 router = APIRouter(prefix="/api/v1/recommendations", tags=["Recommendation"])
 
@@ -42,7 +43,7 @@ async def get_recommendation_candidates(
     session: DatabaseSession,
     market: str | None = Query(default=None, description="시장 구분 (KOSPI/KOSDAQ/ETF)"),
     stoch_threshold: float = Query(
-        default=30.0, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
+        default=GC_OVERSOLD_THRESHOLD, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
     ),
     gc_only: bool = Query(default=True, description="골든크로스 활성 종목만 스캔 대상 포함"),
     include_etf: bool = Query(default=True, description="ETF 종목 포함 여부"),

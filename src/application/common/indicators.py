@@ -83,35 +83,6 @@ class TechnicalIndicators:
         return {"upper": upper, "middle": middle, "lower": lower}
 
     @classmethod
-    def calculate_envelope(
-        cls, prices: list[float], period: int = 20, percentage: float = 2.0
-    ) -> dict[str, float | None]:
-        """
-        Envelope (이동평균 채널) 계산
-
-        Args:
-            prices: 가격 데이터 리스트
-            period: 이동평균 기간 (기본: 20)
-            percentage: 채널 폭 비율 (기본: 2.0%)
-
-        Returns:
-            dict: {"upper": 상단, "middle": 중간, "lower": 하단}
-        """
-        if len(prices) < period:
-            return {"upper": None, "middle": None, "lower": None}
-
-        middle = cls.calculate_sma(prices, period)
-
-        if middle is None:
-            return {"upper": None, "middle": None, "lower": None}
-
-        multiplier = 1 + (percentage / 100)
-        upper = middle * multiplier
-        lower = middle / multiplier
-
-        return {"upper": upper, "middle": middle, "lower": lower}
-
-    @classmethod
     def calculate_rsi(cls, prices: list[float], period: int = 14) -> float | None:
         """
         RSI (Relative Strength Index) 계산
@@ -191,73 +162,6 @@ class TechnicalIndicators:
         quantity = int(target_amount / current_price)
 
         return quantity
-
-    @classmethod
-    def get_signal_strength(
-        cls,
-        current_price: float,
-        bb_bands: dict[str, float | None],
-        envelope_bands: dict[str, float | None],
-    ) -> dict[str, float]:
-        """
-        시그널 강도 계산
-
-        현재가가 밴드에서 얼마나 벗어났는지 비율로 계산
-
-        Args:
-            current_price: 현재가
-            bb_bands: 볼린저 밴드
-            envelope_bands: 엔벨로프
-
-        Returns:
-            dict: {"bb_position": 볼린저 위치 (-1~1), "env_position": 엔벨로프 위치 (-1~1)}
-        """
-        if (
-            bb_bands["upper"] is None
-            or bb_bands["middle"] is None
-            or bb_bands["lower"] is None
-            or envelope_bands["upper"] is None
-            or envelope_bands["middle"] is None
-            or envelope_bands["lower"] is None
-        ):
-            return {"bb_position": 0.0, "env_position": 0.0}
-
-        bb_middle: float = bb_bands["middle"]
-        bb_upper: float = bb_bands["upper"]
-        bb_lower: float = bb_bands["lower"]
-
-        env_middle: float = envelope_bands["middle"]
-        env_upper: float = envelope_bands["upper"]
-        env_lower: float = envelope_bands["lower"]
-
-        # 볼린저 밴드 포지션 (-1: 하단, 0: 중간, 1: 상단)
-        if current_price >= bb_middle:
-            bb_position = (
-                (current_price - bb_middle) / (bb_upper - bb_middle) if bb_upper != bb_middle else 0
-            )
-        else:
-            bb_position = (
-                (current_price - bb_middle) / (bb_middle - bb_lower) if bb_middle != bb_lower else 0
-            )
-
-        # 엔벨로프 포지션
-        if current_price >= env_middle:
-            env_position = (
-                (current_price - env_middle) / (env_upper - env_middle)
-                if env_upper != env_middle
-                else 0
-            )
-        else:
-            env_position = (
-                (current_price - env_middle) / (env_middle - env_lower)
-                if env_middle != env_lower
-                else 0
-            )
-
-        return {
-            "bb_position": max(-2.0, min(2.0, bb_position)),  # -2 ~ 2 범위로 제한
-            "env_position": max(-2.0, min(2.0, env_position)),
-        }
 
     # ==================== Golden Cross Strategy Indicators ====================
 
@@ -446,6 +350,10 @@ class TechnicalIndicators:
 
         변동성을 측정하는 지표로, 동적 손절에 활용
 
+        NOTE: Wilder 평활(RMA)이 아니라 최근 ``period`` 개 True Range의 **단순 평균(SMA)**
+        이다. ``prepare_golden_cross_indicators`` 의 ``atr`` 컬럼과 같은 방식이며
+        라이브/백테스트 parity가 이 산식에 의존하므로 Wilder로 바꾸지 말 것.
+
         Args:
             high_prices: 고가 리스트
             low_prices: 저가 리스트
@@ -560,6 +468,8 @@ class TechnicalIndicators:
 
         Returns:
             tuple[bool, float, list[str]]: (피크 신호 여부, 점수, 근거 리스트)
+                점수는 거래량 배수 구간 점수(10/15/20)만 포함한다. 피크 보너스
+                (+5)는 ``sell_score_rules.volume_rule`` 에서만 가산한다.
         """
         reasons: list[str] = []
         score = 0.0
@@ -579,7 +489,8 @@ class TechnicalIndicators:
 
         is_peak = volume_ratio >= 3.0 and price_change >= price_change_threshold
         if is_peak:
-            score += 5.0
+            # 피크 보너스(+5)는 sell_score_rules.volume_rule 이 단일 소스로 가산한다
+            # (points+max 단일 소스). 여기서도 더하면 같은 조건이 이중 가산된다.
             reasons.append(f"급등+급증 피크 신호 (가격 {price_change:.1%}↑)")
 
         return is_peak, score, reasons
@@ -906,15 +817,3 @@ class TechnicalIndicators:
             if TechnicalIndicators.is_market_fear_by_bollinger(closes[:end], period, std_mult):
                 return True
         return False
-
-    @staticmethod
-    def is_market_uptrend(closes: list[float], ma_period: int = 200) -> bool:
-        """시장 상승 레짐 여부 (마지막 종가 > MA(ma_period)).
-
-        추세추종 진입의 시장 게이트. 백테스트상 KOSPI>MA200일 때만 골든크로스
-        진입 시 약세·횡보장 whipsaw를 회피(승률·수익 개선). 데이터 부족 시 True(fail-open).
-        """
-        if len(closes) < ma_period:
-            return True
-        ma = sum(closes[-ma_period:]) / ma_period
-        return closes[-1] > ma

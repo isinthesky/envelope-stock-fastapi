@@ -9,8 +9,15 @@ urgency 점수/비중 맵/과열 임계값/노트는 원본과 100% 동일하게
 import json
 from datetime import datetime
 
-from src.application.domain.strategy.dto import PortfolioCashActionDTO, PortfolioCashPlanDTO
-from src.application.domain.strategy.risk_contract import is_peak_drawdown_stop_triggered
+from src.application.domain.strategy.dto import (
+    CASH_PLAN_BASE_SELL_RATIOS,
+    PortfolioCashActionDTO,
+    PortfolioCashPlanDTO,
+)
+from src.application.domain.strategy.risk_contract import (
+    DEFAULT_PEAK_DRAWDOWN_STOP_RATIO,
+    is_peak_drawdown_stop_triggered,
+)
 
 
 class PortfolioCashPlanner:
@@ -71,7 +78,9 @@ class PortfolioCashPlanner:
                     highest_price=highest_price,
                 ):
                     final_stage = "EXIT_ALL"
-                    sell_reasons.append("최고가 대비 15% 손절 우선 (지표 데이터 부족)")
+                    sell_reasons.append(
+                        f"최고가 대비 {DEFAULT_PEAK_DRAWDOWN_STOP_RATIO:.0%} 손절 우선 (지표 데이터 부족)"
+                    )
                 else:
                     final_stage = "INSUFFICIENT_DATA"
                     sell_reasons.append("기술 지표 데이터 부족으로 매도 단계 판정 보류")
@@ -121,13 +130,8 @@ class PortfolioCashPlanner:
                 score += 8
                 reasons.append("ETF/레버리지 계열은 회전이 빨라 선제 축소")
 
-            suggested_ratio = {
-                "INSUFFICIENT_DATA": 0.0,
-                "HOLD": 0.0,
-                "REDUCE_1": 0.25,
-                "REDUCE_2": 0.50,
-                "EXIT_ALL": 1.0,
-            }.get(final_stage, 0.0)
+            # 단계별 기본 비중은 dto.CASH_PLAN_BASE_SELL_RATIOS 단일 소스(REDUCE_2 = 50%).
+            suggested_ratio = CASH_PLAN_BASE_SELL_RATIOS.get(final_stage, 0.0)
             if profit_ratio is not None and profit_ratio >= 0.08 and final_stage == "REDUCE_1":
                 suggested_ratio = max(suggested_ratio, 0.30)
             if profit_ratio is not None and profit_ratio >= 0.12 and final_stage == "REDUCE_2":
@@ -174,6 +178,12 @@ class PortfolioCashPlanner:
             elif instrument_profile["is_etf_like"] and final_stage in {"REDUCE_1", "REDUCE_2"}:
                 note = "ETF 계열은 수익 구간에서 선제 현금화 기준을 강화"
 
+            # 실주문 청산 규칙 판정(저장된 결과). 점수·비중 계산에는 넣지 않고 표시·정렬에만 쓴다.
+            live_exit_triggered = bool(getattr(item, "live_exit_triggered", False))
+            live_exit_reason = getattr(item, "live_exit_reason", None)
+            if live_exit_triggered:
+                reasons.insert(0, f"실주문 청산 조건 충족: {live_exit_reason or '-'}")
+
             non_negative_score = max(score, 0.0)
             scored_actions.append(
                 PortfolioCashActionDTO(
@@ -186,13 +196,16 @@ class PortfolioCashPlanner:
                     suggested_sell_ratio=round(suggested_ratio, 2),
                     urgency_score=round(non_negative_score, 2),
                     profit_ratio=round(profit_ratio, 4) if profit_ratio is not None else None,
+                    live_exit_triggered=live_exit_triggered,
+                    live_exit_reason=live_exit_reason if live_exit_triggered else None,
                     reasons=list(dict.fromkeys(reasons))[:6],
                     note=note,
                 )
             )
             total_score += non_negative_score
 
-        scored_actions.sort(key=lambda x: x.urgency_score, reverse=True)
+        # 실주문 청산 조건이 충족된 종목을 맨 앞에, 그 안과 나머지는 참고 점수 순.
+        scored_actions.sort(key=lambda x: (x.live_exit_triggered, x.urgency_score), reverse=True)
         for idx, action in enumerate(scored_actions, start=1):
             action.priority = idx
 

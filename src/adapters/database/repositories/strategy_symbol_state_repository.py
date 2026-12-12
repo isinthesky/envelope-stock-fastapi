@@ -159,9 +159,11 @@ class StrategySymbolStateRepository(BaseRepository[StrategySymbolStateModel]):
         entry_date: datetime | None = None,
         entry_price: Decimal | None = None,
         quantity: int | None = None,
+        highest_price: Decimal | None = None,
+        trailing_stop_activated: bool | None = None,
         session: AsyncSession | None = None,
     ) -> StrategySymbolStateModel | None:
-        """상태 전이 업데이트"""
+        """상태 전이 업데이트 (None인 인자는 기존 값을 유지)"""
         db = self._get_session(session)
         state = await self.get_by_strategy_and_symbol(strategy_id, symbol, session=db)
         if not state:
@@ -179,6 +181,10 @@ class StrategySymbolStateRepository(BaseRepository[StrategySymbolStateModel]):
             state.entry_price = entry_price
         if quantity is not None:
             state.quantity = quantity
+        if highest_price is not None:
+            state.highest_price = highest_price
+        if trailing_stop_activated is not None:
+            state.trailing_stop_activated = trailing_stop_activated
 
         state.last_checked_at = datetime.now()
 

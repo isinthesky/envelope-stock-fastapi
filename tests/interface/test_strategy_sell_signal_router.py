@@ -19,6 +19,7 @@ async def test_explicit_entry_price_still_uses_persisted_position_peak() -> None
             }
         ),
         analyze_sell_signal=AsyncMock(return_value=result),
+        evaluate_live_exit_for_symbol=AsyncMock(return_value="live-exit"),
     )
 
     await analyze_sell_signal(
@@ -31,6 +32,12 @@ async def test_explicit_entry_price_still_uses_persisted_position_peak() -> None
         strategy_id=1,
     )
 
+    # 실주문 청산 판정은 전략이 저장한 포지션 상태만 쓴다(요청 진입가를 섞지 않는다)
+    service.evaluate_live_exit_for_symbol.assert_awaited_once_with(
+        symbol="005930", strategy_id=1, entry_price=None
+    )
+    assert result.live_exit == "live-exit"
+
     service.analyze_sell_signal.assert_awaited_once_with(
         symbol="005930",
         stoch_overbought=70.0,
@@ -38,6 +45,7 @@ async def test_explicit_entry_price_still_uses_persisted_position_peak() -> None
         entry_price=100.0,
         highest_price=140.0,
         trailing_stop_activated=True,
+        trailing_stop_distance=None,
     )
 
 

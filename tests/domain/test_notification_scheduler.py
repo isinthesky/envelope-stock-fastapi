@@ -24,6 +24,25 @@ class _DummyScheduler:
         self.started = False
 
 
+def _live(triggered: bool, reason: str | None, status: str = "evaluated") -> dict:
+    """실주문 청산 판정 대역(AnalysisHistoryDTO.live_exit와 같은 키)."""
+    return {
+        "status": status,
+        "status_name": {"evaluated": "평가 완료", "partial": "일부 규칙 미평가"}.get(
+            status, status
+        ),
+        "triggered": triggered,
+        "reason": reason,
+        "reason_name": reason,
+        "trigger_date": "2026-11-09" if triggered else None,
+        "bar_date": "2026-11-09",
+        "bar_close": "10000",
+        "unevaluated": [] if status == "evaluated" else ["trailing_stop"],
+        "config_source": "default",
+        "mode": "replay",
+    }
+
+
 @pytest.mark.asyncio
 async def test_start_registers_four_notifications_and_four_updates():
     scheduler = NotificationScheduler()
@@ -135,6 +154,7 @@ async def test_sell_notification_job_sends_summary_and_records_result(
                         sell_phase="PHASE_4",
                         sell_stage="EXIT_ALL",
                         sell_stage_name="전량 청산",
+                        live_exit=_live(True, "dead_cross"),
                         sell_reasons=["ETF 약세"],
                         volume_ratio=1.7,
                         is_volume_sell_signal=True,
@@ -150,6 +170,8 @@ async def test_sell_notification_job_sends_summary_and_records_result(
                         sell_phase="PHASE_4",
                         sell_stage="REDUCE_2",
                         sell_stage_name="2차 비중 축소",
+                        # ETF(396500)의 대장주이면서 실주문 청산 조건 충족 → 숨기지 않고 전달
+                        live_exit=_live(True, "stop_loss"),
                         sell_reasons=["대장주 약세"],
                         volume_ratio=1.2,
                         is_volume_sell_signal=False,
@@ -160,8 +182,10 @@ async def test_sell_notification_job_sends_summary_and_records_result(
                         name="SK하이닉스",
                         current_price=Decimal("200000"),
                         sell_phase="PHASE_2",
-                        sell_stage="REDUCE_1",
-                        sell_stage_name="1차 비중 축소",
+                        sell_stage="EXIT_ALL",
+                        sell_stage_name="전량 청산",
+                        # 참고 단계는 전량 청산이지만 실주문 조건은 미충족(일부 미평가) → 알림 대상 아님
+                        live_exit=_live(False, None, status="partial"),
                         sell_reasons=["대장주 관찰"],
                         volume_ratio=1.1,
                         is_volume_sell_signal=False,
@@ -192,12 +216,18 @@ async def test_sell_notification_job_sends_summary_and_records_result(
     assert result["success"] is True
     assert result["sent"] is True
     assert result["tracked_count"] == 3
-    assert result["alert_count"] == 1
-    assert result["top_alert_symbols"] == ["396500"]
+    assert result["alert_count"] == 2
+    assert result["top_alert_symbols"] == ["396500", "005930"]
+    assert result["status_summary"][0] == (
+        "실주문 청산 판정(추적 3): 충족 2 · 일부 미평가 1 · 평가 불가 0"
+    )
+    assert result["status_summary"][1] == "참고 단계가 전량 청산인데 실주문 조건 미충족: 1종목"
 
     notifier.send_sell_signals_summary.assert_awaited_once()
     sent_payload = notifier.send_sell_signals_summary.await_args.args[0]
     assert sent_payload[0]["symbol"] == "396500"
+    assert sent_payload[0]["live_exit_reason"] == "dead_cross"
+    assert sent_payload[1]["live_exit_reason"] == "stop_loss"
     assert sent_payload[0]["is_personal_buying_overheated"] is True
     assert sent_payload[0]["market_credit_label"] == "KOSPI"
     assert sent_payload[0]["is_market_credit_overheated"] is True
@@ -229,6 +259,7 @@ async def test_sell_notification_job_marks_delivery_failure_when_notifier_return
                         sell_phase="PHASE_4",
                         sell_stage="REDUCE_2",
                         sell_stage_name="2차 비중 축소",
+                        live_exit=_live(True, "dead_cross"),
                         sell_reasons=["약세"],
                         volume_ratio=1.0,
                         is_volume_sell_signal=False,
@@ -528,3 +559,68 @@ async def test_sell_data_update_job_records_empty_tracked_result(monkeypatch: py
 
     assert result == {"success": True, "slot": "manual", "updated_count": 0, "tracked_count": 0}
     assert scheduler.get_status()["last_job_results"][0]["job_type"] == "sell_data_update"
+
+
+@pytest.mark.asyncio
+async def test_scheduled_sell_notification_still_evaluates_when_update_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """선행 데이터 갱신이 없어도 매도 알림은 판정·집계를 전달한다(경고와 함께).
+
+    판정은 DB의 확정 일봉으로 하고, 봉이 오래되면 종목별로 '오래된 봉 기준/평가 불가'로 집계된다.
+    건너뛰면 청산 조건 충족도, 평가 불가 집계도 전달되지 않는다.
+    """
+    scheduler = NotificationScheduler()  # sell_data_update 결과를 기록하지 않음
+
+    class DummyAnalysisHistoryRepository:
+        def __init__(self, session):
+            self.session = session
+
+        async def get_active_symbols_with_names(self, analysis_type: str):
+            _ = analysis_type
+            return [{"symbol": "005930", "name": "삼성전자", "market": "KOSPI"}]
+
+    class DummyStrategyService:
+        async def refresh_analysis_history(self, analysis_type: str):
+            _ = analysis_type
+            return SimpleNamespace(
+                items=[
+                    SimpleNamespace(
+                        id=7,
+                        symbol="005930",
+                        name="삼성전자",
+                        current_price=Decimal("70000"),
+                        sell_phase="NONE",
+                        sell_stage="HOLD",
+                        sell_stage_name="보유 유지",
+                        live_exit=_live(True, "stop_loss", status="stale"),
+                        sell_reasons=[],
+                    )
+                ],
+                errors=[],
+            )
+
+    notifier = SimpleNamespace(
+        send_sell_signals_summary=AsyncMock(return_value=True),
+        send_no_sell_signals_alert=AsyncMock(return_value=True),
+    )
+
+    @asynccontextmanager
+    async def _dummy_session():
+        yield object()
+
+    monkeypatch.setattr(
+        scheduler_module, "AnalysisHistoryRepository", DummyAnalysisHistoryRepository
+    )
+    monkeypatch.setattr(scheduler_module, "StrategyService", DummyStrategyService)
+    monkeypatch.setattr(scheduler_module, "get_telegram_notifier", lambda: notifier)
+    monkeypatch.setattr(scheduler_module, "get_async_session", lambda: _dummy_session())
+
+    result = await scheduler.execute_sell_notification_now(slot_label="09:30")
+
+    assert result["sent"] is True
+    assert result["alert_count"] == 1  # 참고 단계가 HOLD여도 실주문 조건 충족이면 알림
+    assert result["freshness"]["status"] == "missing"
+    assert result["status_summary"][1].startswith("⚠️ 선행 데이터 갱신 미확인")
+    payload = notifier.send_sell_signals_summary.await_args.args[0]
+    assert (payload[0]["history_id"], payload[0]["live_exit_status"]) == (7, "stale")

@@ -40,9 +40,9 @@
     <span class="arrow">→</span>
     <span class="step">K ≥ 50<br><small>GC 활성</small></span>
     <span class="arrow">→</span>
-    <span class="step">K 30~50<br><small>눌림목 대기</small></span>
+    <span class="step">K {{ gc_oversold_threshold|int }}~50<br><small>눌림목 대기</small></span>
     <span class="arrow">→</span>
-    <span class="step" style="background: rgba(22,163,74,0.2); border: 1px solid #16a34a;">K < 30<br><small>매수 관심</small></span>
+    <span class="step" style="background: rgba(22,163,74,0.2); border: 1px solid #16a34a;">K < {{ gc_oversold_threshold|int }}<br><small>매수 관심</small></span>
     <span class="arrow">→</span>
     <span class="step" style="background: rgba(251,146,60,0.3); border: 1px solid #fb923c;">2개 조건↑<br><small>매수 관심</small></span>
     <span class="arrow">→</span>
@@ -51,7 +51,7 @@
 
   <p style="margin-top: 16px; font-size: 13px; color: #bae6fd;">
     <strong>매수 적기 3가지 조건:</strong>
-    ① Stoch K < 30 (과매도)&nbsp;&nbsp;
+    ① Stoch K < {{ gc_oversold_threshold|int }} (과매도)&nbsp;&nbsp;
     ② MA갭 0~8% (건전한 추세)&nbsp;&nbsp;
     ③ K > D (모멘텀 전환, 선택적)
   </p>
@@ -71,15 +71,15 @@
     </div>
     <div class="config-item">
       <div class="label">손절 / 익절</div>
-      <div class="value">-7% / +20%</div>
+      <div class="value">최고가 대비 -15% / 없음</div>
     </div>
     <div class="config-item">
-      <div class="label">트레일링 스탑</div>
-      <div class="value">+15%시 7%</div>
+      <div class="label">추세 이탈 청산</div>
+      <div class="value">데드크로스</div>
     </div>
     <div class="config-item">
       <div class="label">최대 보유</div>
-      <div class="value">60일</div>
+      <div class="value">제한 없음</div>
     </div>
   </div>
 </section>
@@ -97,7 +97,7 @@
   <div class="last-search" id="gc_last_search">마지막 검색: -</div>
   <div class="row" style="margin-top: 8px;">
     <label style="font-size: 12px;">Stoch 임계값:</label>
-    <input id="stoch_threshold" type="number" value="30" min="10" max="50" style="width: 60px;" />
+    <input id="stoch_threshold" type="number" value="{{ gc_oversold_threshold|int }}" min="10" max="50" style="width: 60px;" data-default="{{ gc_oversold_threshold|int }}" />
     <label style="font-size: 12px; margin-left: 12px;">
       <input type="checkbox" id="gc_only" checked /> GC 활성만
     </label>

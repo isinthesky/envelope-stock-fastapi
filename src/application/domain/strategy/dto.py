@@ -3,16 +3,17 @@
 Strategy Domain DTO - 전략 관련 데이터 전송 객체
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Literal
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from src.application.common.dto import BaseDTO
 from src.application.domain.strategy.risk_contract import DEFAULT_PEAK_DRAWDOWN_STOP_RATIO
 from src.settings.config import settings
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 # ==================== Strategy Type Enum ====================
 
@@ -117,11 +118,25 @@ class GoldenCrossMAConfig(BaseDTO):
 
 
 class StochasticConfig(BaseDTO):
-    """Stochastic 설정"""
+    """Stochastic 설정 (실주문 state_machine 경로가 읽는 설정).
+
+    ``oversold_threshold`` 기본값은 ``settings.trading_constants.GC_OVERSOLD_THRESHOLD``이며
+    스캔·추천·알림 기본값과 같은 상수다. 프리셋이 stochastic_config를 지정하지 않으면 이 값이
+    GoldenCrossStateMachine → golden_cross_engine(실계좌 주문)에 그대로 반영되므로,
+    상수를 바꾸면 실주문 진입 판정이 바뀐다(백테스트 재검증 후에만 변경).
+    (프리셋이 명시하면 그 값이 이긴다. 예: presets.gc_aggressive = 30.0)
+
+    핀 테스트: tests/domain/test_threshold_ssot.py
+    """
 
     k_period: int = Field(default=14, description="%K 기간", ge=5, le=30)
     d_period: int = Field(default=3, description="%D 기간", ge=2, le=10)
-    oversold_threshold: float = Field(default=25.0, description="과매도 기준", ge=10, le=40)
+    oversold_threshold: float = Field(
+        default=GC_OVERSOLD_THRESHOLD,
+        description="눌림(과매도) 기준. 실주문·스캔·알림 공통 기본값",
+        ge=10,
+        le=40,
+    )
     recovery_threshold: float = Field(default=20.0, description="회복 기준", ge=10, le=40)
     strong_recovery_threshold: float = Field(
         default=30.0, description="강한 회복 기준", ge=20, le=50
@@ -163,21 +178,30 @@ class DynamicSellThresholdConfig(BaseDTO):
 
 
 class GoldenCrossRiskConfig(BaseDTO):
-    """골든크로스 리스크 관리 설정"""
+    """골든크로스 리스크 관리 설정
+
+    기본 청산 규칙(2026-12-12~): 보유 중 최고가 대비 −15% 손절 + 데드크로스 두 가지뿐이다.
+    고정 익절·트레일링·최대 보유는 기본 꺼짐이며 플래그로 켤 수 있다(값 필드는 켰을 때만 쓴다).
+    근거: docs/plans/exit-peak-stop-only.md. 이전 규칙은 ``legacy_exit_rules()``.
+    """
 
     # 손절/익절
     use_stop_loss: bool = Field(default=True, description="손절 사용 여부")
     stop_loss_ratio: float = Field(
         default=-DEFAULT_PEAK_DRAWDOWN_STOP_RATIO,
-        description="보유 중 최고가 대비 손절 비율",
+        description=(
+            "보유 중 최고가 대비 손절 비율. 조정 가능한 설정이 아니다: 어떤 값을 넣어도 "
+            "risk_contract.DEFAULT_PEAK_DRAWDOWN_STOP_RATIO(-0.15)로 고정되며(호환용 필드), "
+            "실주문 판정도 그 상수를 직접 쓴다."
+        ),
         ge=-0.20,
         le=0.0,
     )
-    use_take_profit: bool = Field(default=True, description="익절 사용 여부")
+    use_take_profit: bool = Field(default=False, description="고정 익절 사용 여부(기본 꺼짐)")
     take_profit_ratio: float = Field(default=0.20, description="익절 비율", ge=0.05, le=0.50)
 
     # 트레일링 스탑
-    use_trailing_stop: bool = Field(default=True, description="트레일링 스탑 사용")
+    use_trailing_stop: bool = Field(default=False, description="트레일링 스탑 사용(기본 꺼짐)")
     trailing_stop_activation: float = Field(
         default=0.15, description="활성화 수익률", ge=0.05, le=0.30
     )
@@ -190,6 +214,12 @@ class GoldenCrossRiskConfig(BaseDTO):
     atr_trailing_multiplier: float = Field(default=2.0, ge=0.5, le=5.0)
 
     # 보유 기간
+    use_max_hold: bool = Field(
+        default=False,
+        description=(
+            "최대 보유 기간 청산 사용(기본 꺼짐). 이 키가 없는 저장 설정은 이전 의미(켜짐)로 읽는다"
+        ),
+    )
     max_hold_days: int = Field(default=60, description="최대 보유 기간 (일)", ge=10, le=180)
 
     # 동적 매도 임계값 설정
@@ -200,15 +230,45 @@ class GoldenCrossRiskConfig(BaseDTO):
 
     model_config = ConfigDict(validate_assignment=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_max_hold_on_by_default(cls, data: object) -> object:
+        """`use_max_hold` 도입 전 저장 설정(키 없음)은 최대 보유가 항상 켜져 있었다.
+
+        `max_hold_days`는 있고 `use_max_hold`가 없는 입력은 이전 의미 그대로 켜진 것으로 읽는다.
+        (`use_take_profit`/`use_trailing_stop`은 저장 설정에 명시돼 있어 별도 처리가 필요 없다.)
+        """
+        if isinstance(data, dict) and "max_hold_days" in data and "use_max_hold" not in data:
+            return {**data, "use_max_hold": True}
+        return data
+
     @field_validator("stop_loss_ratio", mode="before")
     @classmethod
     def normalize_peak_stop_ratio(cls, value: float) -> float:
         _ = value
         return -DEFAULT_PEAK_DRAWDOWN_STOP_RATIO
 
+    @classmethod
+    def legacy_exit_rules(cls, **overrides: object) -> "GoldenCrossRiskConfig":
+        """2026-12-12 이전 기본 청산 규칙(익절 +20%, 트레일링 +15%/7%, 최대 보유 60일).
+
+        연구 스크립트의 과거 기준선 재현과 호환성 테스트에 쓴다.
+        """
+        base: dict[str, object] = {
+            "use_take_profit": True,
+            "use_trailing_stop": True,
+            "use_max_hold": True,
+        }
+        return cls.model_validate({**base, **overrides})
+
 
 class MAGapConfig(BaseDTO):
-    """MA 갭 설정 (OPTIMAL_BUY 조건)"""
+    """MA 갭 설정 (OPTIMAL_BUY 조건).
+
+    실주문 상태 머신(GoldenCrossStateMachine)이 이 값을 읽어 진입 이격 범위로 쓴다.
+    기본 0~8%는 strategy_contract.GoldenCrossScanContext 기본값과 같아야 한다
+    (핀 테스트: tests/domain/test_threshold_ssot.py).
+    """
 
     min_gap_ratio: float = Field(
         default=0.0,
@@ -218,7 +278,7 @@ class MAGapConfig(BaseDTO):
     )
     max_gap_ratio: float = Field(
         default=8.0,
-        description="최대 MA 갭 비율 (%, 기존 5에서 완화)",
+        description="최대 MA 갭 비율 (%)",
         ge=5.0,
         le=20.0,
     )
@@ -717,18 +777,36 @@ class SellStageEnum(str, Enum):
     """
 
     HOLD = "HOLD"  # 보유 유지 (0%)
-    REDUCE_1 = "REDUCE_1"  # 1차 축소 (20~30%)
-    REDUCE_2 = "REDUCE_2"  # 2차 축소 (30~40%)
+    REDUCE_1 = "REDUCE_1"  # 1차 축소 (매도 분석 20~30% / 현금계획 기본 25%)
+    REDUCE_2 = "REDUCE_2"  # 2차 축소 (매도 분석 30~40% / 현금계획 기본 50%)
     EXIT_ALL = "EXIT_ALL"  # 전량 청산 (100%)
 
 
-# 비중축소 단계별 매도 비율 (min, max)
+# 비중축소 단계별 매도 비율 (min, max) — 종목 단위 매도 분석(final_ratio_*, 알림, replay)용.
 SELL_STAGE_RATIOS: dict[SellStageEnum, tuple[float, float]] = {
     SellStageEnum.HOLD: (0.0, 0.0),
     SellStageEnum.REDUCE_1: (0.20, 0.30),  # 20~30%
     SellStageEnum.REDUCE_2: (0.30, 0.40),  # 30~40%
     SellStageEnum.EXIT_ALL: (1.0, 1.0),  # 100%
 }
+
+# 포트폴리오 현금계획(PortfolioCashPlanner) 단계별 **기본** 권장 매도 비중 — 플래너 단일 소스.
+# 현금계획은 포트폴리오 현금 확보가 목적이라 종목 단위 SELL_STAGE_RATIOS보다 공격적이며
+# (REDUCE_2 = 50%), 수익률/ETF/긴급도에 따라 플래너가 추가로 상향한다.
+# 플래너의 하드코딩 맵과 DTO 주석(30~40%)이 따로 놀던 불일치를 이 상수로 고정한다.
+CASH_PLAN_BASE_SELL_RATIOS: dict[str, float] = {
+    "INSUFFICIENT_DATA": 0.0,
+    SellStageEnum.HOLD.value: 0.0,
+    SellStageEnum.REDUCE_1.value: 0.25,
+    SellStageEnum.REDUCE_2.value: 0.50,
+    SellStageEnum.EXIT_ALL.value: 1.0,
+}
+
+
+def format_ratio_range(ratio_min: float, ratio_max: float) -> str:
+    """(0.3, 0.4) → "30~40%", (1.0, 1.0) → "100%"."""
+    lo, hi = round(ratio_min * 100), round(ratio_max * 100)
+    return f"{lo}%" if lo == hi else f"{lo}~{hi}%"
 
 
 # Phase → Stage 매핑 (하위호환)
@@ -755,10 +833,27 @@ SELL_PHASE_INFO: dict[str, dict[str, str]] = {
 
 SELL_STAGE_INFO: dict[str, dict[str, str]] = {
     "INSUFFICIENT_DATA": {"name": "데이터 부족", "action": "분석 보류", "ratio": "-"},
-    "HOLD": {"name": "보유 유지", "action": "현 상태 유지", "ratio": "0%"},
-    "REDUCE_1": {"name": "1차 비중 축소", "action": "20~30% 매도 고려", "ratio": "20~30%"},
-    "REDUCE_2": {"name": "2차 비중 축소", "action": "30~40% 매도 권장", "ratio": "30~40%"},
-    "EXIT_ALL": {"name": "전량 청산", "action": "즉시 전량 매도", "ratio": "100%"},
+    # ratio/action 문구는 SELL_STAGE_RATIOS에서 생성한다(숫자-문구 drift 방지).
+    "HOLD": {
+        "name": "보유 유지",
+        "action": "현 상태 유지",
+        "ratio": format_ratio_range(*SELL_STAGE_RATIOS[SellStageEnum.HOLD]),
+    },
+    "REDUCE_1": {
+        "name": "1차 비중 축소",
+        "action": f"{format_ratio_range(*SELL_STAGE_RATIOS[SellStageEnum.REDUCE_1])} 매도 고려",
+        "ratio": format_ratio_range(*SELL_STAGE_RATIOS[SellStageEnum.REDUCE_1]),
+    },
+    "REDUCE_2": {
+        "name": "2차 비중 축소",
+        "action": f"{format_ratio_range(*SELL_STAGE_RATIOS[SellStageEnum.REDUCE_2])} 매도 권장",
+        "ratio": format_ratio_range(*SELL_STAGE_RATIOS[SellStageEnum.REDUCE_2]),
+    },
+    "EXIT_ALL": {
+        "name": "전량 청산",
+        "action": "즉시 전량 매도",
+        "ratio": format_ratio_range(*SELL_STAGE_RATIOS[SellStageEnum.EXIT_ALL]),
+    },
 }
 
 
@@ -771,6 +866,45 @@ class SellScoreResultDTO(BaseDTO):
     score_breakdown: dict[str, float] = Field(description="점수 구성 상세")
     score_reasons: list[str] = Field(default_factory=list, description="점수 산출 근거")
     recommended_stage: SellStageEnum = Field(description="점수 기반 권장 Stage")
+
+
+LIVE_EXIT_REASON_NAMES: dict[str, str] = {
+    "stop_loss": "손절 (보유 중 최고가 대비 15% 하락)",
+    "dead_cross": "데드크로스 (단기 MA ≤ 장기 MA)",
+    "take_profit": "익절 (진입가 대비 목표 수익)",
+    "trailing_stop": "트레일링 스탑 (고점 대비 하락)",
+    "max_hold": "최대 보유 기간 초과",
+}
+LIVE_EXIT_STATUS_NAMES: dict[str, str] = {
+    "evaluated": "평가 완료",
+    "partial": "일부 규칙 미평가",
+    "stale": "오래된 봉 기준",
+    "unavailable": "평가 불가",
+}
+
+
+class LiveExitDTO(BaseDTO):
+    """실주문 청산 규칙(GoldenCrossStateMachine)으로 판정한 결과.
+
+    기존 `sell_stage`(점수·단계)는 참고 분석이고, 이 결과가 실주문과 같은 규칙의 판정이다.
+    `triggered`는 "재생 중 청산 조건이 처음 충족된 적이 있다"는 뜻이며 주문·체결을 뜻하지 않는다.
+    """
+
+    status: str = Field(
+        default="unavailable", description="evaluated / partial / stale / unavailable"
+    )
+    status_name: str = Field(default="평가 불가", description="상태 표시 이름")
+    triggered: bool = Field(default=False, description="실주문 청산 조건 충족 여부")
+    reason: str | None = Field(default=None, description="청산 사유 코드")
+    reason_name: str | None = Field(default=None, description="청산 사유 표시 이름")
+    trigger_date: date | None = Field(default=None, description="조건이 처음 충족된 확정 봉 날짜")
+    bar_date: date | None = Field(default=None, description="판정에 쓴 마지막 확정 봉 날짜")
+    bar_close: Decimal | None = Field(default=None, description="판정에 쓴 마지막 확정 봉 종가")
+    unevaluated: list[str] = Field(default_factory=list, description="평가하지 못한 규칙")
+    config_source: str | None = Field(default=None, description="설정 출처 (default/strategy:<id>)")
+    mode: str | None = Field(default=None, description="replay / latest_only / stored_state")
+    note: str | None = Field(default=None, description="부가 설명")
+    evaluated_at: datetime | None = Field(default=None, description="판정 시각")
 
 
 class SellSignalAnalysisDTO(BaseDTO):
@@ -864,6 +998,10 @@ class SellSignalAnalysisDTO(BaseDTO):
     )
     score_based_stage: str | None = Field(default=None, description="점수 기반 권장 Stage")
     final_stage: SellStageEnum = Field(default=SellStageEnum.HOLD, description="최종 매도 단계")
+    live_exit: LiveExitDTO | None = Field(
+        default=None,
+        description="실주문 청산 규칙 판정 결과(위 단계·점수는 참고 분석)",
+    )
     final_ratio_min: float = Field(
         default=0.0, description="최종 최소 매도 비율 (0.0~1.0)", ge=0.0, le=1.0
     )
@@ -1008,7 +1146,13 @@ class AnalysisHistoryDTO(BaseDTO):
     # 메타데이터
     analyzed_at: datetime = Field(description="분석 시각")
     entry_price: Decimal | None = Field(default=None, gt=0, description="진입가 (수익률 계산용)")
-    highest_price: Decimal | None = Field(default=None, gt=0, description="보유 중 최고가")
+    entry_date: date | None = Field(default=None, description="진입 거래일")
+    highest_price: Decimal | None = Field(
+        default=None, gt=0, description="보유 중 최고가 (참고 분석 전용)"
+    )
+    live_exit: LiveExitDTO = Field(
+        default_factory=LiveExitDTO, description="실주문 청산 규칙 판정 결과"
+    )
     note: str | None = Field(default=None, description="사용자 메모")
     is_active: bool = Field(description="활성 추적 여부")
     candle_count: int | None = Field(default=None, description="분석에 사용된 캔들 수")
@@ -1069,6 +1213,7 @@ class AnalysisHistoryCreateDTO(BaseDTO):
 
     # 메타데이터 (analyzed_at은 서버에서 자동 설정)
     entry_price: Decimal | None = Field(default=None, gt=0, description="진입가 (수익률 계산용)")
+    entry_date: date | None = Field(default=None, description="진입 거래일")
     highest_price: Decimal | None = Field(default=None, gt=0, description="보유 중 최고가")
     note: str | None = Field(default=None, description="사용자 메모")
     is_active: bool = Field(default=True, description="활성 추적 여부")
@@ -1079,6 +1224,10 @@ class AnalysisHistoryUpdateDTO(BaseDTO):
     """분석 이력 업데이트 요청 DTO"""
 
     entry_price: Decimal | None = Field(default=None, gt=0, description="진입가 (수익률 계산용)")
+    entry_date: date | None = Field(
+        default=None,
+        description="진입 거래일. 요청에 null을 명시하면 지운다(미전달이면 유지)",
+    )
     highest_price: Decimal | None = Field(default=None, gt=0, description="보유 중 최고가")
     note: str | None = Field(default=None, description="사용자 메모")
 
@@ -1103,6 +1252,11 @@ class PortfolioCashActionDTO(BaseDTO):
     suggested_sell_ratio: float = Field(description="권장 매도 비중", ge=0.0, le=1.0)
     urgency_score: float = Field(description="긴급도 점수", ge=0.0)
     profit_ratio: float | None = Field(default=None, description="현재 수익률")
+    live_exit_triggered: bool = Field(
+        default=False,
+        description="실주문 청산 규칙 충족 여부(최우선 정렬). 권장 행동·비중은 참고 분석 기준",
+    )
+    live_exit_reason: str | None = Field(default=None, description="실주문 청산 사유 표시 이름")
     reasons: list[str] = Field(default_factory=list, description="판단 근거")
     note: str | None = Field(default=None, description="보조 메모")
 

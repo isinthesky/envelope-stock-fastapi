@@ -33,6 +33,7 @@ from src.application.domain.screener.dto import ValueScreenerCriteria, ValueStoc
 from src.application.domain.screener.value_screener_service import ValueScreenerService
 from src.application.domain.strategy.buy_strategy_service import BuyStrategyService
 from src.application.domain.strategy.dto import GoldenCrossScanItemDTO
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class RecommendationScanService:
     async def scan_candidates(
         self,
         market: str | None = None,
-        stoch_threshold: float = 30.0,
+        stoch_threshold: float = GC_OVERSOLD_THRESHOLD,
         gc_only: bool = True,
         include_etf: bool = True,
         limit: int = 1000,

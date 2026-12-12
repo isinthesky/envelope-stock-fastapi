@@ -40,6 +40,7 @@ def test_golden_cross_pullback_recovery_uses_one_buy_contract() -> None:
         long_period=4,
         stoch_k_period=3,
         stoch_d_period=1,
+        stoch_oversold=30.0,  # 세 경계 모두 같은 명시값(30)으로 비교한다
     )
     live_machine = GoldenCrossStateMachine(
         GoldenCrossConfigDTO(

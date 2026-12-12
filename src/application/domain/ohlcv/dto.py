@@ -23,7 +23,7 @@ class CacheRetentionPolicyDTO(BaseDTO):
         cleanup_batch_size: 배치 삭제 크기
     """
 
-    retention_days: int = Field(default=1000, ge=30, description="기본 보존 기간 (일)")
+    retention_days: int = Field(default=3650, ge=30, description="기본 보존 기간 (일) — settings.ohlcv_retention_days와 동일")
     min_recent_days: int = Field(default=90, ge=30, description="최소 최근 데이터 유지 기간")
     cleanup_batch_size: int = Field(default=1000, ge=100, description="배치 삭제 크기")
 
@@ -175,40 +175,6 @@ class CleanupResultDTO(BaseDTO):
 
 
 # ==================== 결측 구간 ====================
-
-
-class GapInfoDTO(BaseDTO):
-    """
-    결측 구간 정보 DTO
-
-    Attributes:
-        symbol: 종목코드
-        start_date: 결측 시작일
-        end_date: 결측 종료일
-        trading_days_missing: 누락된 거래일 수 (추정)
-    """
-
-    symbol: str = Field(description="종목코드")
-    start_date: datetime = Field(description="결측 시작일")
-    end_date: datetime = Field(description="결측 종료일")
-    trading_days_missing: int = Field(default=0, description="누락된 거래일 수 (추정)")
-
-
-class SymbolGapsDTO(BaseDTO):
-    """
-    종목 결측 구간 DTO
-
-    Attributes:
-        symbol: 종목코드
-        gaps: 결측 구간 목록
-        total_missing_days: 총 누락 거래일 수 (추정)
-        has_gaps: 결측 여부
-    """
-
-    symbol: str = Field(description="종목코드")
-    gaps: list[GapInfoDTO] = Field(default_factory=list, description="결측 구간 목록")
-    total_missing_days: int = Field(default=0, description="총 누락 거래일 수")
-    has_gaps: bool = Field(default=False, description="결측 여부")
 
 
 # ==================== API 호출 예상치 ====================

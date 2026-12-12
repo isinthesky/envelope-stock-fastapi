@@ -11,6 +11,8 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
+
 
 class Settings(BaseSettings):
     """애플리케이션 환경 설정"""
@@ -72,10 +74,11 @@ class Settings(BaseSettings):
         default=3, ge=1, le=7, description="OHLCV 워밍업/스케줄러 신선도 기준 (일)"
     )
     ohlcv_retention_days: int = Field(
-        default=1400,
+        default=3650,
         ge=30,
         le=3650,
-        description="OHLCV 보존 기간 (일). 3년 백테스트(1095) + 지표 워밍업 버퍼(~300)",
+        description="OHLCV 보존 기간 (일). 2018~ 다국면 walk-forward 재현용(2026-11-06 1400→3650). "
+        "1400일이면 02:00 정리 job이 연구 데이터(2023 이전)를 지워 과거 검증을 재현할 수 없었다",
     )
     ohlcv_cleanup_batch_size: int = Field(
         default=1000, ge=100, le=10000, description="OHLCV 정리 배치 크기"
@@ -180,18 +183,6 @@ class Settings(BaseSettings):
     order_max_amendments_per_order: int = Field(
         default=5, ge=1, description="단일 주문번호당 정정/취소 최대 횟수"
     )
-    risk_max_exposure_per_symbol: float = Field(
-        default=0.08, ge=0.0, le=1.0, description="종목당 최대 계좌 노출 비율"
-    )
-    risk_max_risk_per_trade: float = Field(
-        default=0.02, ge=0.0, le=1.0, description="단일 트레이드 리스크 한도 (계좌 대비)"
-    )
-    risk_max_concurrent_positions: int = Field(
-        default=3, ge=1, description="동시 보유 최대 종목 수"
-    )
-    risk_daily_loss_stop: float = Field(
-        default=0.04, ge=0.0, le=1.0, description="일일 손실 중단 한도 (계좌 대비)"
-    )
 
     # ==================== 자동매매 설정 ====================
     trading_environment: Literal["prod", "vps"] = Field(
@@ -200,23 +191,9 @@ class Settings(BaseSettings):
     auto_reauth: bool = Field(default=True, description="토큰 자동 갱신 여부")
     smart_sleep: float = Field(default=0.1, ge=0.0, description="API 호출 간격 (초)")
 
-    # ==================== 리스크 관리 ====================
-    risk_daily_loss_limit: int = Field(
-        default=1000000, ge=0, description="일일 최대 손실 한도 (원)"
-    )
-    risk_max_positions: int = Field(default=10, ge=1, description="최대 보유 종목 수")
-    risk_max_order_amount: int = Field(
-        default=10000000, ge=0, description="단일 주문 최대 금액 (원)"
-    )
-
-    # ==================== JWT 인증 ====================
-    jwt_secret_key: str = Field(
-        default="your-secret-key-here-change-in-production", description="JWT 시크릿 키"
-    )
-    jwt_algorithm: str = Field(default="HS256", description="JWT 알고리즘")
-    jwt_access_token_expire_minutes: int = Field(
-        default=30, ge=1, description="JWT 액세스 토큰 만료 시간 (분)"
-    )
+    # 리스크 한도의 단일 출처: 신규 매수 횟수·시장 급락은 domain/risk/dto.py(SafetyGuard),
+    # 최대 보유 수·종목당 비중은 전략 config(position.*)다.
+    # 이전 risk_* 설정 7종은 어디서도 참조되지 않아 2026-11-07 제거(.env에 남아 있어도 extra="ignore"로 무해).
 
     # ==================== CORS 설정 ====================
     cors_origins: list[str] = Field(
@@ -232,6 +209,13 @@ class Settings(BaseSettings):
     # ==================== 로깅 설정 ====================
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
         default="INFO", description="로그 레벨"
+    )
+    log_to_file: bool = Field(
+        default=False,
+        description=(
+            "회전 로그 파일 사용 여부. 컨테이너 기본은 stdout 전용이며, "
+            "true 로 켤 경우 log_file 경로에 마운트된 볼륨이 있어야 로그가 보존된다."
+        ),
     )
     log_file: str = Field(default="logs/kis_trading.log", description="로그 파일 경로")
     log_max_bytes: int = Field(default=10485760, ge=1, description="로그 파일 최대 크기 (바이트)")
@@ -255,6 +239,29 @@ class Settings(BaseSettings):
     trusted_proxy_ips: list[str] = Field(
         default=["127.0.0.0/8", "::1/128"],
         description="X-Forwarded-For/X-Real-IP를 신뢰할 reverse proxy IP/CIDR 목록",
+    )
+
+    # ==================== 관리자 로그인(ID/PW 세션) ====================
+    # 주문 페이지(/mypage/order)와 주문 API(/api/v1/orders)는 IP allowlist에 더해
+    # 로그인 세션을 요구한다. 아이디/해시가 비어 있으면 로그인이 비활성화되어 해당 경로는
+    # 전부 거부된다(fail-closed). 해시는 scripts/ops/hash_admin_password.py로 생성한다.
+    admin_username: str = Field(default="", description="관리자 로그인 아이디")
+    admin_password_hash: str = Field(
+        default="",
+        description="관리자 비밀번호 scrypt 해시 (형식: scrypt:n:r:p:salt_hex:hash_hex)",
+    )
+    admin_session_ttl_seconds: int = Field(
+        default=43200, ge=300, le=604800, description="관리자 세션 유효 시간(초, 절대 만료)"
+    )
+    admin_session_cookie_secure: bool = Field(
+        default=False,
+        description="세션 쿠키 Secure 플래그. HTTPS 프록시 뒤에서만 true로 켠다(HTTP 직접 접속 시 로그인 불가).",
+    )
+    admin_login_max_failures: int = Field(
+        default=5, ge=1, le=100, description="IP별 로그인 실패 허용 횟수(초과 시 잠금)"
+    )
+    admin_login_lockout_seconds: int = Field(
+        default=900, ge=60, le=86400, description="로그인 실패 집계/잠금 윈도우(초)"
     )
 
     enable_admin_strategy_routes: bool = Field(
@@ -340,13 +347,13 @@ class Settings(BaseSettings):
         default=55,
         ge=3,
         le=120,
-        description="[ETF] 골든크로스 단기 이동평균 기간(일). ETF 전환 시 .env로 50 권장",
+        description="[ETF] 골든크로스 단기 이동평균 기간(일). 실주문 전략 config·walk-forward 검증값(55)과 통일(2026-11-06)",
     )
     gc_long_ma_period: int = Field(
         default=165,
         ge=20,
         le=400,
-        description="[ETF] 골든크로스 장기 이동평균 기간(일). ETF 전환 시 .env로 200 권장",
+        description="[ETF] 골든크로스 장기 이동평균 기간(일). 실주문 전략 config·walk-forward 검증값(165)과 통일(2026-11-06)",
     )
     etf_universe_enabled: bool = Field(
         default=False,
@@ -580,12 +587,11 @@ class Settings(BaseSettings):
         description="[ETF] ETF 유니버스 종목코드 목록. 장수 48종 + TIGER 전 종목"
         "(레버리지·원자재·통화 제외, 인버스 포함) = 221종",
     )
-    sell_regime_aware_enabled: bool = Field(
-        default=False,
-        description="[#8 defer] 매도에 시장 레짐 반영(기본 OFF). 하드 손절은 이 값과 무관하게 항상 적용",
-    )
     sell_trend_stop_pct: float = Field(
-        default=0.15, ge=0.05, le=0.40, description="[#7] 장기추세(MA165) 대비 이탈 손절 비율"
+        default=0.15,
+        ge=0.05,
+        le=0.40,
+        description="[#7] 장기추세(MA165) 대비 이탈 기준. 참고 분석에서 최소 REDUCE_2(전량 손절 아님)",
     )
 
     # ==================== 스케줄러 시간표 (StrategyScheduler) ====================
@@ -605,6 +611,27 @@ class Settings(BaseSettings):
     strategy_live_trading_enabled: bool = Field(
         default=False,
         description="골든크로스 실주문 마스터 스위치. False면 dry-run만 허용",
+    )
+    strategy_order_price_type: Literal["closing", "limit"] = Field(
+        default="closing",
+        description="전략 실주문 가격 유형. closing=장후 시간외 종가(KIS ORD_DVSN 06, 접수 15:30~16:00·"
+        "체결 15:40~16:00, 당일 종가 체결 → 백테스트 '신호봉 종가 체결' 가정과 일치). "
+        "limit=정규장 지정가 — 15:30 장 마감 뒤 실행되는 기본 스케줄(15:35)에서는 체결될 수 없다",
+    )
+    strategy_reconcile_hour: int = Field(
+        default=16, ge=0, le=23, description="전략 주문 체결 대사(reconcile) 시각(시, KST). 월~금"
+    )
+    strategy_reconcile_minute: int = Field(
+        default=10,
+        ge=0,
+        le=59,
+        description="전략 주문 체결 대사 시각(분, KST). 시간외 종가 세션(~16:00) 종료 뒤여야 한다",
+    )
+    live_commission_rate: float = Field(
+        default=0.00015,
+        ge=0,
+        le=0.01,
+        description="실현손익 추정용 매매 수수료율(편도). 실제 체결 수수료는 계좌 약정에 따른다",
     )
     universe_refresh_hour: int = Field(
         default=8, ge=0, le=23, description="유니버스 갱신(B-1) 시각(시, KST). 월~금"
@@ -638,7 +665,8 @@ class Settings(BaseSettings):
         description="ETF 본체 종목코드 → 대장주 2종 종목코드 매핑(매도 알림 보조 판정용)",
     )
     buy_notification_stoch_threshold: float = Field(
-        default=30.0, description="매수 알림 골든크로스 추천 Stochastic 임계값"
+        default=GC_OVERSOLD_THRESHOLD,
+        description="매수 알림 골든크로스 추천 눌림 기준(실주문과 같은 기본값)",
     )
     buy_notification_top_n: int = Field(default=5, ge=1, description="매수 알림 Top 종목 수")
     buy_notification_top_industries_n: int = Field(
@@ -733,19 +761,6 @@ class Settings(BaseSettings):
             raise ValueError(
                 "GC_SHORT_MA_PERIOD는 GC_LONG_MA_PERIOD보다 작아야 합니다 "
                 f"(현재 short={self.gc_short_ma_period}, long={self.gc_long_ma_period})."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def validate_jwt_secret(self) -> "Settings":
-        """운영 환경에서 기본 JWT 시크릿 사용 시 차단"""
-        if (
-            self.env == "production"
-            and self.jwt_secret_key == "your-secret-key-here-change-in-production"
-        ):
-            raise ValueError(
-                "JWT_SECRET_KEY가 기본값입니다. 운영 환경에서는 반드시 변경하세요. "
-                "환경 변수 JWT_SECRET_KEY를 설정해주세요."
             )
         return self
 

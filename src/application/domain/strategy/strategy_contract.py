@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from src.application.domain.strategy.dto import SellStageEnum
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 # 매도 Stage 강도 순서 (약함 → 강함) 단일 출처.
 # sell_strategy_service 여러 곳에 중복되어 있던 리터럴을 이 상수로 통합한다.
@@ -66,11 +67,22 @@ class GoldenCrossRiskExitReason(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class GoldenCrossPullbackParameters:
+    """스캔/추천/알림/백테스트 기준선 파라미터.
+
+    ``oversold_threshold``의 정본은 ``settings.trading_constants.GC_OVERSOLD_THRESHOLD``다.
+    실주문 기본값(``StochasticConfig.oversold_threshold``), 스캔·추천·알림·공개 스캔 기본값이
+    모두 같은 상수를 참조한다(2026-11-10 통일. 그 전에는 실주문 25.0 / 스캔 30.0).
+    프리셋이 stochastic_config를 명시하면 그 전략에 한해 프리셋 값이 이긴다.
+
+    핀 테스트: tests/domain/test_threshold_ssot.py
+    """
+
     short_period: int = 55
     long_period: int = 165
     stoch_k_period: int = 14
     stoch_d_period: int = 3
-    oversold_threshold: float = 30.0
+    # 눌림 기준. 실주문 기본값(StochasticConfig)과 같은 상수다.
+    oversold_threshold: float = GC_OVERSOLD_THRESHOLD
     recovery_threshold: float = 20.0
     strong_recovery_threshold: float = 30.0
     min_ma_gap: float = 0.0

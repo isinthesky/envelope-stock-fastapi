@@ -81,11 +81,6 @@ class NotificationScheduler:
         """ETF 본체 알림에 붙일 대장주 보조 판정 요약 생성"""
         return alert_builders.build_etf_leader_summary(symbol, analyzed_results)
 
-    @classmethod
-    def _filter_duplicate_leader_alerts(cls, pending_sell_alerts: list[dict]) -> list[dict]:
-        """ETF 본체가 알림 대상이면 해당 대장주 개별 알림은 숨긴다."""
-        return alert_builders.filter_duplicate_leader_alerts(pending_sell_alerts)
-
     @staticmethod
     def _slot_definitions(
         slots: tuple[tuple[int, int, int, int, str], ...], kind: str
@@ -230,8 +225,11 @@ class NotificationScheduler:
             self.scheduler.start()
             self.is_running = True
             logger.info(
-                "[NotificationScheduler] Started - "
-                "Buy only (sell scheduler removed): 11:20/11:30, 14:20/14:30 (Mon-Fri)"
+                "[NotificationScheduler] Started - buy=%s (11:30/14:30), sell=%s (09:30/12:30), "
+                "jobs=%d (Mon-Fri)",
+                "on" if settings.buy_notification_enabled else "off",
+                "on" if settings.sell_notification_enabled else "off",
+                len(self.scheduler.get_jobs()),
             )
 
         except ImportError:
@@ -697,9 +695,13 @@ class NotificationScheduler:
         """
         매도 알림 Job
 
-        분석 이력의 활성 추적 종목을 최신 상태로 재분석하고,
-        강한 매도 단계(REDUCE_2/EXIT_ALL) 또는 상위 매도 Phase 종목을 Telegram으로 알립니다.
+        분석 이력의 활성 추적 종목을 재분석하고, **실주문 청산 규칙 판정**(strategy/live_exit.py)이
+        충족된 종목을 Telegram으로 알립니다. 점수·단계는 참고 정보로만 싣습니다.
         실행 시점은 09:30 / 12:30이며, 각 10분 전에 데이터 갱신 Job이 선행됩니다.
+
+        선행 데이터 갱신이 없거나 실패·지연돼도 알림을 건너뛰지 않는다: 판정은 DB의 확정 일봉으로
+        하고 봉이 오래되면 종목별로 "오래된 봉 기준/평가 불가"로 집계되므로, 갱신 상태는 경고로 싣는다.
+        (건너뛰면 청산 조건 충족·평가 불가 집계가 전달되지 않는다.)
         """
         async with self._execution_lock:
             logger.info(
@@ -708,17 +710,13 @@ class NotificationScheduler:
 
             try:
                 freshness = self._dedupe.get_notification_freshness("sell", slot_label)
+                freshness_warning: str | None = None
                 if not freshness["fresh"]:
-                    result = self._dedupe.build_skipped_notification_result(
-                        "sell", slot_label, freshness
+                    freshness_warning = f"⚠️ 선행 데이터 갱신 미확인: {freshness.get('message')}"
+                    logger.warning(
+                        f"[NotificationScheduler] sell {slot_label}: {freshness_warning} "
+                        "— 확정 일봉 기준으로 판정을 계속합니다"
                     )
-                    self._record_job_result(
-                        "sell_notification",
-                        slot_label,
-                        result=result,
-                        error=str(freshness.get("message")),
-                    )
-                    return result
 
                 async with get_async_session() as session:
                     history_repo = AnalysisHistoryRepository(session)
@@ -797,6 +795,9 @@ class NotificationScheduler:
                 pending_sell_alerts, status_summary = alert_builders.assemble_sell_alerts(
                     analyzed_items
                 )
+                if freshness_warning:
+                    # 집계 줄 다음에 둔다(메시지 요약이 잘려도 보이도록)
+                    status_summary.insert(1, freshness_warning)
 
                 if pending_sell_alerts:
                     notification_signature_payload: object = {

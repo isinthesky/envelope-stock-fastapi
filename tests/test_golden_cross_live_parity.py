@@ -21,11 +21,23 @@ import pandas as pd
 from src.adapters.database.models.strategy_symbol_state import SymbolState
 from src.application.domain.backtest.dto import BacktestConfigDTO
 from src.application.domain.backtest.golden_cross_parity import GoldenCrossParityReplay
-from src.application.domain.strategy.dto import GoldenCrossConfigDTO, GoldenCrossMAConfig
+from src.application.domain.strategy.dto import (
+    GoldenCrossConfigDTO,
+    GoldenCrossMAConfig,
+    GoldenCrossRiskConfig,
+)
 from src.application.domain.strategy.state_machine import GoldenCrossStateMachine, Signal
 
 # long_period ge=60 제약이 있어 60을 사용(짧은 합성 경로로 동일 코드 경로 구동).
-CONFIG = GoldenCrossConfigDTO(ma_config=GoldenCrossMAConfig(short_period=5, long_period=60))
+# 이 파일은 패리티 하네스를 검증하므로 규칙 5개가 모두 켜진 이전 청산 규칙을 쓴다(crafted 경로 = 익절).
+CONFIG = GoldenCrossConfigDTO(
+    ma_config=GoldenCrossMAConfig(short_period=5, long_period=60),
+    risk_config=GoldenCrossRiskConfig.legacy_exit_rules(),
+)
+# 기본 청산 규칙(최고가 −15% 손절 + 데드크로스, 2026-12-12~)
+DEFAULT_RULES_CONFIG = GoldenCrossConfigDTO(
+    ma_config=GoldenCrossMAConfig(short_period=5, long_period=60)
+)
 
 FSM_EXIT_REASONS = {"dead_cross", "stop_loss", "take_profit", "trailing_stop", "max_hold"}
 BUY_REASONS = {"stoch_recovery_crossover", "stoch_strong_recovery"}
@@ -224,6 +236,18 @@ def test_parity_run_executes_and_aggregates_result():
     assert exit_reasons == {"take_profit"}
     # 비용/손익 반영으로 최종 자본이 초기와 달라짐
     assert result.final_capital != Decimal("10000000")
+
+
+def test_parity_with_default_rules_exits_only_by_stop_or_dead_cross():
+    """기본 설정의 패리티 백테스트는 익절·트레일링·최대 보유로 청산하지 않는다."""
+    replay = GoldenCrossParityReplay(DEFAULT_RULES_CONFIG)
+    df = _crafted_df()
+    sells = [s for s in replay.build_signal_schedule(df) if s.signal == "sell"]
+    assert {s.reason for s in sells} <= {"stop_loss", "dead_cross"}
+    legacy_sells = [
+        s for s in GoldenCrossParityReplay(CONFIG).build_signal_schedule(df) if s.signal == "sell"
+    ]
+    assert {s.reason for s in legacy_sells} == {"take_profit"}  # 같은 경로, 이전 규칙은 익절
 
 
 def test_parity_run_empty_universe_guard():

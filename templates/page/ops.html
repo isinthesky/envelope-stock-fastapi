@@ -45,7 +45,14 @@
 
   <div class="ops-grid" style="margin-top:16px;">
     <section class="card"><h3>매수 추천</h3><div id="buy-recommendations"></div></section>
-    <section class="card"><h3>매도 감시</h3><div id="sell-watchlist"></div></section>
+    <section class="card">
+      <h3>매도 감시</h3>
+      <p class="engine-note">
+        <span class="engine-badge engine-e2">분석 엔진 E2</span>
+        <span>참고용 매도 분석 결과이며 이 카드가 주문을 내지는 않습니다.</span>
+      </p>
+      <div id="sell-watchlist"></div>
+    </section>
     <section class="card"><h3>현금화 계획</h3><div id="cash-plan"></div></section>
   </div>
 </div>
@@ -139,7 +146,7 @@ async function loadOpsSummary() {
     document.getElementById('sell-watchlist').innerHTML = `
       <p>활성 추적: <strong>${data.sell_watchlist.active_tracking_count}</strong></p>
       <ul>
-        ${data.sell_watchlist.items.map(item => `<li>${esc(item.symbol)} ${esc(item.name || '')} / ${esc(item.final_stage || item.sell_stage || '-')}</li>`).join('') || '<li>-</li>'}
+        ${data.sell_watchlist.items.map(item => `<li>${esc(item.symbol)} ${esc(item.name || '')} / ${esc(item.live_exit?.triggered ? '청산 조건 충족: ' + (item.live_exit.reason_name || item.live_exit.reason || '') : (item.live_exit?.status_name || '평가 불가'))} · 참고 ${esc(item.final_stage || item.sell_stage || '-')}</li>`).join('') || '<li>-</li>'}
       </ul>
     `;
     document.getElementById('cash-plan').innerHTML = `

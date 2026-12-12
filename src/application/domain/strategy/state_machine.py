@@ -5,15 +5,19 @@ Golden Cross State Machine - 골든크로스 상태 머신
 상태 전이:
 WAITING_FOR_GC → WAITING_FOR_PULLBACK → READY_TO_BUY → IN_POSITION
 
-진입 조건:
-1. 단기 MA > 장기 MA (골든크로스 발생)
-2. Stoch K < 25 (풀백/과매도)
-3. Stoch K > 20 (회복) 또는 Stoch K > 30 (강한 회복)
+진입 조건 (정본: strategy_contract.GoldenCrossStrategyContract.classify_scan_state):
+1. 단기 MA > 장기 MA 로 올라선 뒤(골든크로스)
+2. Stoch K < oversold_threshold (눌림)
+3. oversold_threshold <= K < 50, K 상승, MA 이격이 ma_gap_config 범위 안 (회복 진입)
 
-청산 조건:
-1. 단기 MA < 장기 MA (데드크로스)
-2. 손절/익절/트레일링 스탑
-3. 최대 보유 기간 초과
+청산 조건 (판정 우선순위, 먼저 걸린 것 하나로 전량):
+1. 손절: 보유 중 최고가 대비 종가 낙폭 >= DEFAULT_PEAK_DRAWDOWN_STOP_RATIO (설정으로 못 바꾸는 고정값)
+2. 데드크로스: 단기 MA <= 장기 MA
+3. 익절 / 트레일링 스탑 (기본 꺼짐, `use_take_profit`/`use_trailing_stop`)
+4. 최대 보유 기간 초과 (기본 꺼짐, `use_max_hold`)
+기본 설정에서는 1·2만 작동한다(2026-12-12~, docs/plans/exit-peak-stop-only.md).
+
+규칙 색인: docs/trading-rules.md
 """
 
 from dataclasses import dataclass
@@ -93,6 +97,7 @@ class GoldenCrossStateMachine:
         self.config = config or GoldenCrossConfigDTO()
         self.stoch_config = self.config.stochastic_config
         self.risk_config = self.config.risk_config
+        self.ma_gap_config = self.config.ma_gap_config
 
     def process(
         self,
@@ -150,6 +155,24 @@ class GoldenCrossStateMachine:
             new_state=SymbolState.WAITING_FOR_GC,
             signal=Signal.HOLD,
             reason=GoldenCrossTransitionReason.UNKNOWN_STATE_RESET.value,
+        )
+
+    def evaluate_exit(
+        self,
+        current: IndicatorSnapshot,
+        entry_price: Decimal | None,
+        entry_date: datetime | None,
+        highest_price: Decimal | None,
+        trailing_stop_activated: bool,
+    ) -> StateTransition:
+        """보유 포지션의 청산 판정(실주문 규칙의 단일 진입점).
+
+        `process(current_state=IN_POSITION)`과 같은 판정이다. 매도 알림·추적 목록 재생
+        (`strategy/live_exit.py`)이 실주문과 같은 규칙을 쓰도록 공개한다. 판정 로직은
+        `_process_in_position` 한 곳에만 둔다.
+        """
+        return self._process_in_position(
+            current, entry_price, entry_date, highest_price, trailing_stop_activated
         )
 
     def process_price_stop(
@@ -272,6 +295,8 @@ class GoldenCrossStateMachine:
                 recovery_threshold=self.stoch_config.recovery_threshold,
                 strong_recovery_threshold=self.stoch_config.strong_recovery_threshold,
                 require_momentum_turn=self.stoch_config.require_momentum_turn,
+                min_ma_gap=self.ma_gap_config.min_gap_ratio,
+                max_ma_gap=self.ma_gap_config.max_gap_ratio,
             )
         )
 
@@ -303,12 +328,12 @@ class GoldenCrossStateMachine:
         """
         포지션 보유 상태 처리
 
-        청산 조건:
-        1. 데드크로스 (단기 MA < 장기 MA)
-        2. 손절
-        3. 익절
-        4. 트레일링 스탑
-        5. 최대 보유 기간 초과
+        청산 조건 (이 순서로 평가):
+        1. 손절 (최고가 대비 −15%, ATR 손절은 옵션)
+        2. 데드크로스 (단기 MA <= 장기 MA)
+        3. 익절 (use_take_profit, 기본 꺼짐)
+        4. 트레일링 스탑 (use_trailing_stop, 기본 꺼짐)
+        5. 최대 보유 기간 초과 (use_max_hold, 기본 꺼짐)
         """
         # 1. 가격 기반 손절은 지표와 무관하게 최우선 평가한다.
         price_stop = self.process_price_stop(
@@ -385,8 +410,8 @@ class GoldenCrossStateMachine:
                     reason=GoldenCrossRiskExitReason.TRAILING_STOP.value,
                 )
 
-        # 5. 최대 보유 기간 체크
-        if entry_date:
+        # 5. 최대 보유 기간 체크 (기본 꺼짐)
+        if self.risk_config.use_max_hold and entry_date:
             days_held = (current.timestamp - entry_date).days
             if days_held >= self.risk_config.max_hold_days:
                 return StateTransition(

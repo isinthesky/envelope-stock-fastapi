@@ -12,8 +12,8 @@ Golden Cross Live-Parity Backtest - 라이브 패리티 골든크로스 백테�
     (`prepare_golden_cross_indicators`)** 을 바-리플레이하여, 진입/청산 시그널이
     라이브와 구조적으로 동일하도록 만든다.
 
-    - 시그널: 실주문 FSM을 그대로 구동 (crossover→pullback→recovery 진입, dead-cross
-      / -7% 손절 / +20% 익절 / 트레일링 / 최대보유 청산)
+    - 시그널: 실주문 FSM을 그대로 구동 (crossover→pullback→recovery 진입, 최고가 대비 -15% 손절
+      / dead-cross 청산. 익절·트레일링·최대보유는 설정에서 켠 경우만 — 기본 꺼짐)
     - 체결/비용: 검증된 `BacktestOrderManager` (거래세/수수료/슬리피지)
     - 성과: `result_builder.build_backtest_result` (엔진과 동일 계산 경로)
 
@@ -22,7 +22,7 @@ Golden Cross Live-Parity Backtest - 라이브 패리티 골든크로스 백테�
       `allocation_ratio`를 `int(allocation/price)`로 나눈 단일 주문이며, parity도
       단일 주문·`allocation_ratio` 기준으로 동일한 "1 심볼 1 포지션" 규칙을 따른다.
       (엔진의 3-lot 분할 매수는 사용하지 않는다.)
-    - 체결 시점은 시그널 발생 바의 종가(same_close). 라이브는 15:35 종가 지정가.
+    - 체결 시점은 시그널 발생 바의 종가(same_close). 라이브는 15:35 실행 후 장후 시간외 종가(ORD_DVSN 06)로 같은 종가에 체결된다.
 """
 
 from dataclasses import dataclass
@@ -257,6 +257,7 @@ class GoldenCrossParityReplay:
                         {
                             "profit_rate": completed.profit_rate,
                             "holding_days": completed.holding_days,
+                            "profit": completed.profit,
                         }
                     )
                     for idx, t in enumerate(trades):

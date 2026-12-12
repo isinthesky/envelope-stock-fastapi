@@ -12,6 +12,7 @@ NOTE: 라우터 순서 중요!
 """
 
 from datetime import datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, status
 
@@ -55,6 +56,7 @@ from src.application.domain.strategy.dto import (
 )
 from src.application.domain.strategy.sell_risk_backfill_service import SellRiskBackfillService
 from src.application.domain.strategy.sell_rule_research_service import SellPeakRuleResearchService
+from src.settings.trading_constants import GC_OVERSOLD_THRESHOLD
 
 router = APIRouter()
 admin_router = APIRouter()
@@ -159,7 +161,7 @@ async def scan_golden_cross(
     service: StrategyServiceDep,
     market: str | None = Query(default=None, description="시장 구분 (KOSPI/KOSDAQ/ETF)"),
     stoch_threshold: float = Query(
-        default=30.0, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
+        default=GC_OVERSOLD_THRESHOLD, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
     ),
     gc_only: bool = Query(default=True, description="골든크로스 활성 종목만 반환"),
     include_etf: bool = Query(default=True, description="ETF 종목 포함 여부"),
@@ -207,7 +209,7 @@ async def golden_cross_recommendations(
     service: StrategyServiceDep,
     market: str | None = Query(default=None, description="시장 구분 (KOSPI/KOSDAQ/ETF)"),
     stoch_threshold: float = Query(
-        default=30.0, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
+        default=GC_OVERSOLD_THRESHOLD, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
     ),
     gc_only: bool = Query(default=True, description="골든크로스 활성 종목만 반환"),
     include_etf: bool = Query(default=True, description="ETF 종목 포함 여부"),
@@ -259,7 +261,7 @@ async def notify_golden_cross_recommendations(
     admin_access: AdminAccessDep = None,
     market: str | None = Query(default=None, description="시장 구분 (KOSPI/KOSDAQ/ETF)"),
     stoch_threshold: float = Query(
-        default=30.0, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
+        default=GC_OVERSOLD_THRESHOLD, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
     ),
     gc_only: bool = Query(default=True, description="골든크로스 활성 종목만 반환"),
     include_etf: bool = Query(default=True, description="ETF 종목 포함 여부"),
@@ -318,7 +320,7 @@ async def scan_golden_cross_symbols(
     symbols: list[dict],
     buy_service: BuyStrategyServiceDep,
     stoch_threshold: float = Query(
-        default=30.0, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
+        default=GC_OVERSOLD_THRESHOLD, ge=10.0, le=50.0, description="Stochastic 과매도 임계값"
     ),
     gc_only: bool = Query(default=True, description="골든크로스 활성 종목만 반환"),
 ) -> ResponseDTO[GoldenCrossScanListDTO]:
@@ -407,6 +409,14 @@ async def analyze_sell_signal(
     strategy_id: int | None = Query(
         default=None, ge=1, description="전략 ID (보유 종목 진입가 자동 조회)"
     ),
+    highest_price: Annotated[
+        float | None,
+        Query(
+            gt=0.0,
+            description="보유 중 최고가 (고점 대비 손절/트레일링 기준). "
+            "strategy_id 상태값이 있으면 그 값과 큰 쪽",
+        ),
+    ] = None,
 ) -> ResponseDTO[SellSignalAnalysisDTO]:
     """
     매도 시그널 분석 - @transaction이 세션을 관리
@@ -436,8 +446,8 @@ async def analyze_sell_signal(
     - STRONG_SELL: 강력 매도
     """
     # 전략 ID가 제공되면 보유 종목의 진입가/최고가 자동 조회
-    highest_price: float | None = None
     trailing_stop_activated: bool = False
+    trailing_stop_distance: float | None = None
 
     if strategy_id is not None:
         try:
@@ -446,8 +456,9 @@ async def analyze_sell_signal(
                 if entry_price is None and state.get("entry_price"):
                     entry_price = state["entry_price"]
                 if state.get("highest_price"):
-                    highest_price = state["highest_price"]
+                    highest_price = max(highest_price or 0.0, state["highest_price"])
                 trailing_stop_activated = state.get("trailing_stop_activated", False)
+                trailing_stop_distance = state.get("trailing_stop_distance")
         except Exception as exc:
             raise ServiceUnavailableError(
                 f"Failed to load persisted position state for strategy {strategy_id}"
@@ -460,6 +471,15 @@ async def analyze_sell_signal(
         entry_price=entry_price,
         highest_price=highest_price,
         trailing_stop_activated=trailing_stop_activated,
+        trailing_stop_distance=trailing_stop_distance,
+    )
+
+    # 실주문 청산 규칙 판정(위 단계·점수는 참고 분석). 전략 포지션이면 저장된 상태를,
+    # 아니면 요청 진입가만 쓴다.
+    result.live_exit = await service.evaluate_live_exit_for_symbol(
+        symbol=symbol,
+        strategy_id=strategy_id,
+        entry_price=None if strategy_id is not None else entry_price,
     )
 
     # 종목명 조회 및 추가 (DB 우선, API 폴백 - ETF 지원)
@@ -603,7 +623,7 @@ async def update_analysis_history_active(
     response_model=ResponseDTO[AnalysisHistoryDTO],
     status_code=status.HTTP_200_OK,
     summary="분석 이력 수정",
-    description="분석 이력의 진입가, 메모 등 수정",
+    description="분석 이력의 진입가, 진입일, 메모 등 수정",
 )
 async def update_analysis_history(
     history_id: int,
@@ -617,6 +637,9 @@ async def update_analysis_history(
         entry_price=request.entry_price,
         highest_price=request.highest_price,
         note=request.note,
+        entry_date=request.entry_date,
+        # 미전달(유지)과 명시적 null(지움)을 구분한다
+        clear_entry_date="entry_date" in request.model_fields_set and request.entry_date is None,
     )
     return ResponseDTO.success_response(history, "Analysis history updated successfully")
 
