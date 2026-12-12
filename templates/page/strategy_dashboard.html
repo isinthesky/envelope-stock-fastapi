@@ -84,7 +84,7 @@
   {% if strategy_live_trading_enabled %}
   <span class="engine-badge engine-live-on">실주문 스위치 ON</span>
   <span><strong>여기서 활성화한 전략만 월~금 15:35에 실계좌 주문을 냅니다.</strong>
-    E1의 청산 규칙(데드크로스 즉시 전량 청산·익절·트레일링·보유기간 강제청산·고점 대비 손절)은
+    E1의 청산 규칙(고점 대비 −15% 손절·데드크로스 즉시 전량 청산. 익절·트레일링·보유기간 청산은 전략 설정에서 켠 경우만)은
     Sell Strategy·보유 매도 점검 화면의 분석(E2)과 다릅니다.</span>
   {% else %}
   <span class="engine-badge engine-live-off">실주문 스위치 OFF</span>
