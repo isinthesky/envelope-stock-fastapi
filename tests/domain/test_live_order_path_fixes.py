@@ -30,7 +30,12 @@ from src.application.domain.strategy.golden_cross_engine import (
     estimate_realized_pnl,
 )
 from src.application.domain.strategy.market_regime import market_regime_ok
-from src.application.domain.strategy.state_machine import Signal, StateTransition
+from src.application.domain.strategy.dto import GoldenCrossConfigDTO
+from src.application.domain.strategy.state_machine import (
+    GoldenCrossStateMachine,
+    Signal,
+    StateTransition,
+)
 
 # ==================== 1) 계좌 잔고 ====================
 
@@ -313,6 +318,10 @@ async def test_reconcile_sell_records_cost_aware_pnl_and_restores_partial(monkey
             "symbol": "069500",
             "new_state": SymbolState.IN_POSITION,
             "entry_price": Decimal("10000"),
+            # 스냅샷이 없는 구 주문: None = 기존 값 유지(update_state 계약)
+            "entry_date": None,
+            "highest_price": None,
+            "trailing_stop_activated": None,
         },
     )
 
@@ -600,3 +609,85 @@ async def test_etf_mode_uses_etf_universe_not_stock_screen(monkeypatch) -> None:
     await engine.execute(strategy_id=1, dry_run=True)
 
     assert seen["market"] == MarketType.ETF
+
+
+def _broker_holding(quantity: int = 3, avg: str = "100") -> AsyncMock:
+    return AsyncMock(
+        return_value=SimpleNamespace(
+            get_position_list=AsyncMock(
+                return_value=SimpleNamespace(
+                    positions=[
+                        SimpleNamespace(
+                            symbol="069500",
+                            quantity=quantity,
+                            available_quantity=quantity,
+                            avg_purchase_price=Decimal(avg),
+                        )
+                    ]
+                )
+            )
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_sell_order_metadata_keeps_position_snapshot() -> None:
+    """매도 접수 직후 상태가 WAITING으로 리셋되므로 진입일·최고가를 주문 메타데이터에 남긴다."""
+    engine = _engine()
+    engine._get_account_service = _broker_holding()
+    engine._place_order = AsyncMock()
+    state = SimpleNamespace(
+        entry_price=Decimal("100"),
+        entry_date=datetime(2026, 3, 2, 6, 35),
+        highest_price=Decimal("150"),
+        trailing_stop_activated=False,
+    )
+
+    await engine._execute_sell(
+        SimpleNamespace(account_no="12345678"), "069500", Decimal("127"), state, SimpleNamespace()
+    )
+
+    metadata = engine._place_order.await_args.kwargs["metadata"]
+    assert metadata == {
+        "entry_price": "100",
+        "entry_date": "2026-03-02T06:35:00",
+        "highest_price": "150",
+    }
+
+
+@pytest.mark.asyncio
+async def test_unfilled_sell_restores_peak_so_stop_still_triggers(monkeypatch) -> None:
+    """진입 100·최고가 150·종가 127(−15.3%)로 손절 매도 → 미체결 복원 뒤에도 같은 가격에서 손절."""
+    _patch_order_status(monkeypatch, filled_qty=0)
+    yesterday = datetime.now(KST) - timedelta(days=1)
+    meta = {
+        "entry_price": "100",
+        "entry_date": "2026-03-02T06:35:00",
+        "highest_price": "150",
+    }
+    signals = _Signals([_pending_signal(SignalType.SELL, signal_at=yesterday, meta=meta)])
+    states = _States()
+    engine = _engine(signals, states)
+    engine._get_account_service = _broker_holding()
+
+    summary = await engine.reconcile_open_orders(1)
+
+    assert summary["cancelled"] == 1
+    name, kwargs = states.calls[-1]
+    assert name == "update_state"
+    assert kwargs["new_state"] == SymbolState.IN_POSITION
+    assert kwargs["entry_price"] == Decimal("100")
+    assert kwargs["entry_date"] == datetime(2026, 3, 2, 6, 35)
+    assert kwargs["highest_price"] == Decimal("150")
+
+    sm = GoldenCrossStateMachine(GoldenCrossConfigDTO())
+    restored = sm.process_price_stop(
+        current_price=Decimal("127"),
+        entry_price=kwargs["entry_price"],
+        highest_price=kwargs["highest_price"],
+    )
+    assert restored is not None and restored.reason == "stop_loss"
+    lost_peak = sm.process_price_stop(
+        current_price=Decimal("127"), entry_price=kwargs["entry_price"], highest_price=None
+    )
+    assert lost_peak is None  # 고점을 잃으면(수정 전 동작) 손절을 놓친다

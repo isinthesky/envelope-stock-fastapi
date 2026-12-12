@@ -15,9 +15,11 @@ Golden Cross Engine - 골든크로스 전략 실행 엔진
 
 import json
 import logging
+from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -706,7 +708,9 @@ class GoldenCrossEngine:
             raise ValueError("No position to sell")
 
         quantity = target_position.available_quantity or target_position.quantity
-        # 상태는 접수 직후 WAITING으로 리셋되므로 실현손익 계산용 진입가를 시그널에 보존한다.
+        # 상태는 접수 직후 WAITING으로 리셋되므로 실현손익 계산용 진입가와, 미체결·일부체결 때
+        # 복원할 포지션 상태(진입일·보유 중 최고가·트레일링 플래그)를 시그널에 보존한다.
+        # 최고가를 잃으면 복원 후 같은 가격에서 최고가 대비 손절이 다시 걸리지 않는다.
         entry_price = state.entry_price or target_position.avg_purchase_price
         await self._place_order(
             strategy,
@@ -715,7 +719,7 @@ class GoldenCrossEngine:
             price,
             quantity,
             signal_model,
-            metadata={"entry_price": str(entry_price)},
+            metadata={"entry_price": str(entry_price), **_position_snapshot_meta(state)},
         )
         logger.info(f"[GC Engine] SELL {symbol} x {quantity} submitted (signal close {price})")
 
@@ -893,11 +897,15 @@ class GoldenCrossEngine:
             await self.symbol_state_repo.reset_to_waiting(strategy_id, signal.symbol)
             return
         entry_price = _signal_entry_price(signal) or held.avg_purchase_price
+        snapshot = _signal_position_snapshot(signal)
         await self.symbol_state_repo.update_state(
             strategy_id=strategy_id,
             symbol=signal.symbol,
             new_state=SymbolState.IN_POSITION,
             entry_price=entry_price,
+            entry_date=snapshot.entry_date,
+            highest_price=snapshot.highest_price,
+            trailing_stop_activated=snapshot.trailing_stop_activated,
         )
 
     async def _benchmark_change_today(self) -> float:
@@ -1197,6 +1205,49 @@ def _signal_entry_price(signal) -> Decimal | None:
         return Decimal(str(value)) if value not in (None, "", "None") else None
     except (ArithmeticError, ValueError):
         return None
+
+
+def _position_snapshot_meta(state: Any) -> dict[str, object]:
+    """매도 접수 시점의 포지션 상태를 주문 메타데이터용 값으로 만든다(없는 값은 넣지 않는다)."""
+    meta: dict[str, object] = {}
+    entry_date = getattr(state, "entry_date", None)
+    if isinstance(entry_date, datetime):
+        meta["entry_date"] = entry_date.isoformat()
+    highest = getattr(state, "highest_price", None)
+    if highest is not None:
+        meta["highest_price"] = str(highest)
+    if getattr(state, "trailing_stop_activated", False):
+        meta["trailing_stop_activated"] = True
+    return meta
+
+
+@dataclass(frozen=True, slots=True)
+class _PositionSnapshot:
+    """매도 시그널 메타데이터에서 복원한 포지션 상태(구 주문은 모두 None)."""
+
+    entry_date: datetime | None = None
+    highest_price: Decimal | None = None
+    trailing_stop_activated: bool | None = None
+
+
+def _signal_position_snapshot(signal: Any) -> _PositionSnapshot:
+    meta = _signal_meta(signal)
+    entry_date: datetime | None = None
+    raw_date = meta.get("entry_date")
+    if isinstance(raw_date, str) and raw_date:
+        try:
+            entry_date = datetime.fromisoformat(raw_date)
+        except ValueError:
+            entry_date = None
+    highest: Decimal | None = None
+    raw_high = meta.get("highest_price")
+    if raw_high not in (None, "", "None"):
+        try:
+            highest = Decimal(str(raw_high))
+        except (ArithmeticError, ValueError):
+            highest = None
+    trailing = True if meta.get("trailing_stop_activated") is True else None
+    return _PositionSnapshot(entry_date, highest, trailing)
 
 
 def estimate_realized_pnl(
